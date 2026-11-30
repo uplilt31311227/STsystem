@@ -244,10 +244,14 @@ await suite.case('buildWorkbook：兩個分頁、名稱正確、明細列數與�
     eq(wb.SheetNames, ['結算表', '明細'], '分頁名稱');
     const detail = XLSX.utils.sheet_to_json(wb.Sheets['明細'], { header: 1 });
     eq(detail[2][0], '日期', '明細表頭第一欄');
-    eq(detail[2].length, 10, '明細 10 欄');
+    eq(detail[2].length, 12, '明細 12 欄');
+    eq(detail[2].slice(9), ['是否扣原任課教師時數', '字號／證明', '事由'], '既有欄位位置不變，新增欄位在最後');
     eq(detail.length - 3, 10, '明細資料列 10');
     ok(detail.slice(3).some(r => r[5] === '代課' && r[8] === '公假' && r[9] === '否'), '公假代課標示不扣');
     ok(detail.slice(3).some(r => r[5] === '代課' && r[8] === '事假' && r[9] === '是'), '事假代課標示扣');
+    const one = [{ ...records.find(r => r.type === '代課'), docNumber: '測字第1號', reason: '帶隊參加科展' }];
+    const d2 = XLSX.utils.sheet_to_json(c.buildWorkbook(c.calculate(115, 10, buildGoldenSchedule(), one, roster), 115, 10, one, XLSX).Sheets['明細'], { header: 1 });
+    eq(d2[3].slice(10), ['測字第1號', '帶隊參加科展'], '字號與事由寫入明細');
 });
 
 suite.print();

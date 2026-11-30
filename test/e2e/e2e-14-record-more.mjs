@@ -156,6 +156,17 @@ export async function run(browser) {
             const text = await openMore(page, 'more_sub0');
             for (const t of ['公假', '測字第123號', '帶隊參加科展', '多節代課資訊']) includes(text, t);
         });
+        await suite.case('月結算 Excel 明細含字號與事由（V2 從私有明細併回）', async () => {
+            const rows = await page.evaluate(async () => {
+                const app = window.app;
+                const { records, opts } = await app.prepareSettlement('115', '11');
+                const data = app.settlementCalculator.calculate('115', '11', opts.segments[0].schedule, records, opts.segments[0].teachers, opts);
+                const wb = app.settlementCalculator.buildWorkbook(data, '115', '11', records);
+                return XLSX.utils.sheet_to_json(wb.Sheets['明細'], { header: 1 });
+            });
+            same(rows[2].slice(10), ['字號／證明', '事由'], '表頭');
+            ok(rows.some(r => r[10] === '測字第123號' && r[11] === '帶隊參加科展'), '應有 more_sub0 的字號與事由');
+        });
         await suite.case('離線時同批讀不到：顯示讀取失敗，不得宣稱已成立 0 筆', async () => {
             await closeByEsc(page);   // 上一案例最後開著「更多」
             errsBeforeOffline = page.errors.length;

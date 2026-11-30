@@ -720,18 +720,20 @@ export class SettlementCalculator {
         const detailData = [
             [`${year} 學年度 ${month} 月 調代課逐節明細`],
             [],
-            ['日期', '星期', '節次', '班級', '科目', '類型', '原任課教師', '代課／調課教師', '假別', '是否扣原任課教師時數'],
+            // 字號／證明、事由加在最後兩欄，既有欄位位置不變（避免已有的對帳公式錯位）
+            ['日期', '星期', '節次', '班級', '科目', '類型', '原任課教師', '代課／調課教師', '假別', '是否扣原任課教師時數', '字號／證明', '事由'],
             ...detailRows.map(r => [
                 r.date, r.weekday, r.period, r.className, r.subject,
-                r.type, r.originalTeacher, r.substituteTeacher, r.leaveType, r.deducted ? '是' : '否'
+                r.type, r.originalTeacher, r.substituteTeacher, r.leaveType, r.deducted ? '是' : '否',
+                r.docNumber, r.reason
             ])
         ];
         const wsDetail = XLSX.utils.aoa_to_sheet(detailData);
         wsDetail['!cols'] = [
             { wch: 12 }, { wch: 6 }, { wch: 8 }, { wch: 10 }, { wch: 12 },
-            { wch: 6 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 20 }
+            { wch: 6 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 20 }, { wch: 18 }, { wch: 40 }
         ];
-        wsDetail['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 9 } }];
+        wsDetail['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 11 } }];
         XLSX.utils.book_append_sheet(wb, wsDetail, '明細');
 
         // 第三分頁：畫面上的警示列（同名教師、名冊外等），交給會計時一併可見
@@ -776,7 +778,10 @@ export class SettlementCalculator {
                     originalTeacher: r.originalTeacher || '',
                     substituteTeacher: r.substituteTeacher || '',
                     leaveType: isSwap ? '調課' : (leaveLabels[r.leaveType] || r.leaveType || ''),
-                    deducted: this.isDeductedFromOriginal(r)
+                    deducted: this.isDeductedFromOriginal(r),
+                    // V2 的事由在 private/detail，月結算讀取紀錄時已併回（hydrateRecordsWithDetail）
+                    docNumber: r.docNumber || '',
+                    reason: r.reason || ''
                 };
             })
             .sort((a, b) => a.date.localeCompare(b.date) || periodIndex(a.period) - periodIndex(b.period));

@@ -85,7 +85,9 @@ for (const [y, m] of MONTHS) {
             eq(after.length, 14, '列數');
             eq(JSON.stringify(after), JSON.stringify(before), '整份結算 JSON 相同');
             // 明細、彙總分頁資料口徑同樣不變
-            eq(JSON.stringify(b.getMonthlyDetailRows(records, 115, m)), JSON.stringify(a.getMonthlyDetailRows(records, 115, m)), '逐節明細相同');
+            // 2026-12-01 起明細另帶 docNumber、reason 兩欄（Excel 最後兩欄），其餘欄位須與修前相同
+            const strip = rows => rows.map(({ docNumber, reason, ...r }) => r);
+            eq(JSON.stringify(strip(b.getMonthlyDetailRows(records, 115, m))), JSON.stringify(a.getMonthlyDetailRows(records, 115, m)), '逐節明細相同');
             eq(JSON.stringify(b.getDetailedSettlement(records, '陳一')), JSON.stringify(a.getDetailedSettlement(records, '陳一')), '個人分類統計相同');
         });
     }
