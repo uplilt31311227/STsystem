@@ -12,6 +12,17 @@ import { Suite, ok, includes } from '../scenarios/harness.mjs';
 import { seedAll } from '../emulator/seed.mjs';
 import { mustSetDoc, getDoc, deleteDoc } from '../emulator/emu-client.mjs';
 
+/** 備份讀不到伺服器會直接中止（設計如此）；本機 emulator 偶發瞬斷，只對這種錯誤重試。 */
+async function retryOffline(fn, times = 4) {
+    for (let i = 1; ; i++) {
+        try { return await fn(); }
+        catch (e) {
+            if (i >= times || !/from server|client is offline/.test(e.message)) throw e;
+            await new Promise(r => setTimeout(r, 5000));
+        }
+    }
+}
+
 const sorted = v => Array.isArray(v) ? v.map(sorted)
     : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
 const same = (a, b, msg) => ok(JSON.stringify(sorted(a)) === JSON.stringify(sorted(b)), `${msg} 不一致：${JSON.stringify(a)} / ${JSON.stringify(b)}`);
@@ -101,14 +112,14 @@ export async function run(browser) {
             for (const p of paths) before[p] = (await getDoc(p)).data;
 
             // 與畫面「匯出完整備份」「學期封存」同一組模組與登入身分（套用 firestore.rules）
-            const out = await page.evaluate(async (sid) => {
+            const out = await retryOffline(() => page.evaluate(async (sid) => {
                 const ctl = await import('./src/js/modules/v2/backupController.js');
                 const svc = await import('./src/js/modules/v2/schoolDataService.js');
                 const { text } = await ctl.buildCloudBackup();
                 const archive = await svc.listSubstituteRecordsBySemesterForArchive(sid);
                 const details = await svc.getRecordDetailsBulkStrict(archive.map(r => r.recordId));
                 return { text, archive: archive.map(r => ({ ...r, private: details.get(r.recordId) || null })) };
-            }, tpl.semesterId);
+            }, tpl.semesterId));
             const bk = JSON.parse(out.text);
             for (const id of ['more_sub0', 'more_leg0', 'more_leg1']) {
                 const [pub, priv] = [before[`${school}/substituteRecords/${id}`], before[`${school}/substituteRecords/${id}/private/detail`]];
