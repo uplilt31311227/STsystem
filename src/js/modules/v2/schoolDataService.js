@@ -756,6 +756,29 @@ export async function listOpenPendingRequestsByBatch(batchId) {
         .filter(r => OPEN_REQUEST_STATUSES.includes(r.status));
 }
 
+/**
+ * 多節代課：同一 multiCourseGroupId 的已成立紀錄（「更多」彈窗用；單欄位等值查詢，不需複合索引）。
+ * 群組 id 是可被指定的資料欄位，呼叫端須以 filterSameBatch 過濾。
+ */
+export async function listSubstituteRecordsByMultiCourseGroup(groupId) {
+    if (!groupId) return [];
+    const fs   = await getV2Firestore();
+    const col  = fs.collection(fs.db, SCHEMA_PATHS.substituteCol());
+    const snap = await fs.getDocs(fs.query(col, fs.where('multiCourseGroupId', '==', String(groupId))));
+    return snap.docs.map(d => ({ ...d.data(), recordId: d.id }));
+}
+
+/** 多節代課：同一 multiCourseGroupId 仍在途（待同意／待核准）的申請。 */
+export async function listOpenPendingRequestsByMultiCourseGroup(groupId) {
+    if (!groupId) return [];
+    const fs   = await getV2Firestore();
+    const col  = fs.collection(fs.db, SCHEMA_PATHS.pendingCol());
+    const snap = await fs.getDocs(fs.query(col, fs.where('multiCourseGroupId', '==', String(groupId))));
+    return snap.docs
+        .map(d => ({ ...d.data(), reqId: d.id }))
+        .filter(r => OPEN_REQUEST_STATUSES.includes(r.status));
+}
+
 export async function listSubstituteRecordsBySemester(semesterId) {
     if (!semesterId) return [];
     const fs   = await getV2Firestore();

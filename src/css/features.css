@@ -508,7 +508,12 @@ button.schedule-course {
 .detail-row { display: flex; padding: var(--sp-2) 0; border-bottom: var(--bd); }
 .detail-row:last-child { border-bottom: none; }
 .detail-label { font-weight: var(--fw-semibold); color: var(--color-text-muted); width: 100px; flex-shrink: 0; }
-.detail-value { color: var(--color-text); flex: 1; }
+.detail-value { color: var(--color-text); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.record-detail-group { margin-top: var(--sp-4); padding: var(--sp-3); background: var(--color-surface-2); border-radius: var(--r-sm); }
+.record-detail-group h4 { margin: 0 0 var(--sp-2); }
+.record-detail-list { margin: var(--sp-2) 0 0 1.4em; padding: 0; }
+.record-detail-list li { padding: 2px 0; overflow-wrap: anywhere; }
+.record-detail-list li.is-current { font-weight: var(--fw-semibold); }
 
 /* ===================================
    月結算

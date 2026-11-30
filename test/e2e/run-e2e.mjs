@@ -21,6 +21,7 @@ import { run as runBackup }  from './e2e-09-backup-restore.mjs';
 import { run as runKeyboard } from './e2e-10-keyboard.mjs';
 import { run as runPlatformAdmin } from './e2e-11-platform-admin.mjs';
 import { run as runSchoolFinder } from './e2e-12-school-finder.mjs';
+import { run as runRecordMore } from './e2e-14-record-more.mjs';
 
 const SUITES = [
     { name: '登入穩定度', run: runStability },
@@ -43,6 +44,7 @@ const SUITES = [
     { name: 'platformAdmin 進入學校與核准職務分離', run: runPlatformAdmin },
     // 12 開頭自行 seed；外部帳號搜尋學校並送出申請，排在 09 之前讓 09 重新 seed 清掉。
     { name: '找學校（教育部學校代碼）', run: runSchoolFinder },
+    { name: '調代課紀錄「更多」', run: runRecordMore },
     // 09 開頭自行 seed；會刪紀錄再以備份還原（破壞性），排在最後。
     { name: '雲端完整備份與還原', run: runBackup },
 ];

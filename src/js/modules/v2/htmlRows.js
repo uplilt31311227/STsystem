@@ -108,6 +108,7 @@ export function renderRecordRow(r, isApprover, impactNote = '') {
                     <td data-label="類型">${escapeHtml(r.type || '')}${APPROVER_ROLES_FOR_BADGE.includes(r.initiatedByRole) ? ' <span class="v2-role-tag director">代發</span>' : ''}${r.isLegacy ? ' <span class="v2-legacy-badge" title="遷移自 V1 舊系統">舊系統</span>' : ''}${impactNote ? ` <span class="v2-impact-badge" title="${escapeHtml(impactNote)}">課表已變更</span>` : ''}</td>
                     <td data-label="發起">${escapeHtml(r.initiatedByName || '')}</td>
                     <td class="cell-actions">
+                        <button class="btn btn-secondary btn-sm v2-record-more" data-id="${id}" aria-haspopup="dialog">更多</button>
                         <button class="btn btn-secondary btn-sm v2-download-pdf" data-id="${id}">下載 PDF</button>
                         ${isApprover ? `<button class="btn btn-danger btn-sm v2-admin-delete" data-id="${id}">刪除</button>` : ''}
                     </td>
@@ -246,6 +247,124 @@ export function renderApprovalDetail(r, detail, { detailState = '', detailError 
         lines.push(detailLine(`同批調課（另 ${toNum(others.length)} 筆）`, `<ul class="v2-pending-related">${shown}${more}</ul>`));
     }
     return `<div class="v2-pending-detail" data-approval-detail="${escapeHtml(r.reqId)}">${lines.join('')}</div>`;
+}
+
+/* ===== 調代課紀錄「更多」彈窗（V1／V2 共用） ===== */
+
+/** 已成立紀錄是否為調課（紀錄不一定帶 requestType，以 type 判斷；'swap' 為早期舊值）。 */
+function isSwapRecord(r) {
+    return r.type === '調課' || r.type === 'swap';
+}
+
+/**
+ * 這筆紀錄所屬的「同一次送出」群組；單筆回傳 null。
+ * 注意：不可用 isMultiSwap 判斷，單筆調課的 isMultiSwap 也是 true（見 app.js buildSwapRecord）。
+ * @returns {{kind:'multi_swap'|'multi_course', field:string, id:string, total:number}|null}
+ */
+export function recordGroupInfo(r) {
+    if (!r) return null;
+    if (isSwapRecord(r) && r.batchId) {
+        return { kind: 'multi_swap', field: 'batchId', id: String(r.batchId), total: toNum(r.batchSize) };
+    }
+    if (!isSwapRecord(r) && r.multiCourseGroupId) {
+        return { kind: 'multi_course', field: 'multiCourseGroupId', id: String(r.multiCourseGroupId), total: toNum(r.multiCourseTotal) };
+    }
+    return null;
+}
+
+/** 同批排序鍵：id 為「基礎 id_序號」，序號即送出順序。 */
+function groupOrder(r) {
+    const n = Number(String(r.id ?? '').split('_').pop());
+    return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
+/** 群組內一筆的純文字：調課列出雙方時段與教師，代課列出代課教師。 */
+export function describeGroupItem(r) {
+    const a = describeSlotA(r);
+    if (!isSwapRecord(r)) return `${a}：${r.originalTeacher || '？'} → ${r.substituteTeacher || '？'}`;
+    const b = describeSlotB(r) || '（未註明）';
+    if (r.isSelfSwap) return `${a} ↔ ${b}（${r.originalTeacher || '？'} 自行調課）`;
+    return `${a}（${r.originalTeacher || '？'}） ↔ ${b}（${r.swapTeacher || r.substituteTeacher || '？'}）`;
+}
+
+function recordDetailRow(label, valueHtml) {
+    return `<div class="detail-row"><span class="detail-label">${label}</span><span class="detail-value">${valueHtml}</span></div>`;
+}
+
+function renderRecordGroup(r, info, group) {
+    const title = info.kind === 'multi_swap' ? '多重調課資訊' : '多節代課資訊';
+    const wrap = (inner) => `<section class="record-detail-group"><h4>${title}</h4>${inner}</section>`;
+    if (!group || group.state === 'loading') return wrap('<p class="muted">讀取同批資料中…</p>');
+    if (group.state === 'error') return wrap('<p class="muted">同批資料讀取失敗，請關閉後再試一次。</p>');
+
+    const keyOf = x => x.recordId || x.reqId || x.id;
+    const items = [
+        ...(group.records || []).map(x => ({ r: x, pending: false })),
+        ...(group.pending || []).map(x => ({ r: x, pending: true })),
+    ].sort((x, y) => groupOrder(x.r) - groupOrder(y.r) || String(x.r.createdAt || '').localeCompare(String(y.r.createdAt || '')));
+
+    const established = (group.records || []).length + toNum(group.hiddenRecords);
+    const inFlight = (group.pending || []).length + toNum(group.hiddenPending);
+    const total = Math.max(info.total, established + inFlight);
+    const counts = [`已成立 ${established} 筆`];
+    if (inFlight) counts.push(`待同意／待核准 ${inFlight} 筆`);
+    if (group.pendingUnknown) counts.push('是否有待處理申請無法確認');
+    else if (total > established + inFlight) counts.push(`未成立或已刪除 ${total - established - inFlight} 筆`);
+
+    const list = items.map(({ r: x, pending }) => {
+        const self = keyOf(x) && keyOf(x) === keyOf(r);
+        return `<li${self ? ' class="is-current"' : ''}>${escapeHtml(describeGroupItem(x))}`
+            + `${self ? ' <span class="v2-status-tag approved">本筆</span>' : ''}`
+            + `${pending ? ` ${stageLabel(x)}` : ''}</li>`;
+    }).join('');
+    const hidden = toNum(group.hiddenRecords) + toNum(group.hiddenPending);
+    return wrap(`<p class="muted">同一次送出共 ${toNum(total)} 筆：${counts.join('、')}</p>`
+        + `<ol class="record-detail-list">${list}</ol>`
+        + `${hidden ? `<p class="muted">另有 ${hidden} 筆與您無關，未列出內容。</p>` : ''}`);
+}
+
+/**
+ * 「更多」彈窗內容：完整欄位、請假假別與事由、多重調課／多節代課的同批各筆。
+ * 所有資料值一律 escapeHtml()。
+ * @param {Object} r 紀錄（假別、事由需已由呼叫端併入）
+ * @param {{detailState?:'ok'|'loading'|'error'|'denied', group?:Object|null, leaveTypeName?:string}} [opts]
+ *        detailState：假別事由讀取狀態，值為空時才影響文字，不可把「讀不到」顯示成「未填」
+ *        group：{state, records, pending, hiddenRecords, hiddenPending, pendingUnknown}；單筆紀錄不看
+ */
+export function renderRecordDetail(r, { detailState = 'ok', group = null, leaveTypeName = '' } = {}) {
+    const swap = isSwapRecord(r);
+    const info = recordGroupInfo(r);
+    // 宣告只有 1 筆、同批也沒有其他筆：等同單筆，不顯示群組區
+    const groupSize = group && group.state === 'ok'
+        ? (group.records || []).length + (group.pending || []).length + toNum(group.hiddenRecords) + toNum(group.hiddenPending) : 0;
+    const showGroup = info && !(info.total <= 1 && group && group.state === 'ok' && groupSize <= 1);
+    const typeText = (swap ? '調課' : (r.type || '代課'))
+        + (showGroup ? (info.kind === 'multi_swap' ? '（多重調課）' : '（多節代課）') : '')
+        + (r.isSelfSwap ? '・教師自行調課' : '');
+    const emptyText = ({ loading: '讀取中…', error: '讀取失敗，請關閉後再試一次', denied: '未填寫或無權檢視' })[detailState] || '未填寫';
+    const empty = `<span class="muted">${emptyText}</span>`;
+    const leave = leaveTypeName || r.leaveTypeName || r.leaveType || '';
+
+    const rows = [recordDetailRow('異動類型', escapeHtml(typeText))];
+    if (swap) {
+        rows.push(recordDetailRow('時段 A', `${escapeHtml(describeSlotA(r) || '（未註明）')}<br>${escapeHtml(r.originalTeacher || '')}`));
+        rows.push(recordDetailRow('時段 B', `${escapeHtml(describeSlotB(r) || '（未註明）')}<br>${escapeHtml(r.swapTeacher || r.substituteTeacher || '')}`));
+        rows.push(recordDetailRow('說明', r.reason ? escapeHtml(r.reason) : empty));
+    } else {
+        rows.push(recordDetailRow('日期節次', escapeHtml([r.date, `${r.weekday || ''}${r.period || ''}`].filter(Boolean).join(' '))));
+        rows.push(recordDetailRow('班級科目', escapeHtml([r.className, r.subject].filter(Boolean).join(' '))));
+        rows.push(recordDetailRow('原任課教師', escapeHtml(r.originalTeacher || '')));
+        rows.push(recordDetailRow('代課教師', escapeHtml(r.substituteTeacher || '')));
+        rows.push(recordDetailRow('請假假別', leave ? escapeHtml(leave) : empty));
+        if (r.docNumber) rows.push(recordDetailRow('字號／證明', escapeHtml(r.docNumber)));
+        rows.push(recordDetailRow('請假事由', r.reason ? escapeHtml(r.reason) : empty));
+    }
+    if (r.initiatedByName) rows.push(recordDetailRow('發起', escapeHtml(r.initiatedByName)));
+    if (r.adminOperatorName) rows.push(recordDetailRow('代發人', escapeHtml(r.adminOperatorName)));
+    if (r.approvedByName) rows.push(recordDetailRow('核准', escapeHtml(r.approvedByName)));
+    if (r.createdAt) rows.push(recordDetailRow('建立時間', escapeHtml(fmtDate(r.createdAt))));
+    if (r.approvedAt) rows.push(recordDetailRow('成立時間', escapeHtml(fmtDate(r.approvedAt))));
+    return rows.join('') + (showGroup ? renderRecordGroup(r, info, group) : '');
 }
 
 /** 同意按鈕：純「同意」／「拒絕」。 */

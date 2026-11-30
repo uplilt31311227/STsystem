@@ -175,7 +175,44 @@ checkRender('紀錄列(非 approver)', r => rows.renderRecordRow(r, false), recB
 {
     const html = rows.renderRecordRow({ ...recBenign, recordId: P1 }, true);
     const ids = tokenize(html).tags.flatMap(t => t.attrs).filter(a => a.name === 'data-id').map(a => a.value);
-    check('(b) 紀錄列：data-id 三處皆為跳脫後的完整原值（無法跳出屬性）', ids.length === 3 && ids.every(v => unesc(v) === P1), JSON.stringify(ids));
+    check('(b) 紀錄列：data-id 四處皆為跳脫後的完整原值（無法跳出屬性）', ids.length === 4 && ids.every(v => unesc(v) === P1), JSON.stringify(ids));
+}
+
+// 紀錄「更多」彈窗
+{
+    const sub = {
+        recordId: 'r1', id: '100_0', type: '代課', date: '2026-11-10', weekday: '週二', period: '第一節', className: '801', subject: '國文',
+        originalTeacher: '王', substituteTeacher: '李', leaveTypeName: '公假', docNumber: '字號1', reason: '帶隊比賽', initiatedByName: '王',
+        approvedByName: '陳', adminOperatorName: '林', createdAt: '2026-11-01T00:00:00.000Z',
+    };
+    const swap = { ...sub, recordId: 'r2', id: '200_0', type: '調課', swapDate: '2026-11-12', swapWeekday: '週四', swapPeriod: '第三節', swapSubject: '數學', swapTeacher: '李',
+        leaveTypeName: '調課', isMultiSwap: true, batchId: '200', batchSize: 3 };
+    const leg2 = { ...swap, recordId: 'r3', id: '200_1', swapTeacher: '趙', date: '2026-11-13' };
+    const ok = (records, extra = {}) => ({ state: 'ok', records, pending: [], ...extra });
+    const fields = ['date', 'weekday', 'period', 'className', 'subject', 'originalTeacher', 'substituteTeacher', 'initiatedByName', 'approvedByName', 'adminOperatorName', 'createdAt', 'reason'];
+    checkRender('紀錄詳情(代課)', r => rows.renderRecordDetail(r), sub, [...fields, 'leaveTypeName', 'docNumber'], { roundTripField: 'reason' });
+    checkRender('紀錄詳情(多重調課)', r => rows.renderRecordDetail(r, { group: ok([r, leg2]) }), swap, [...fields.filter(f => f !== 'substituteTeacher'), 'swapDate', 'swapWeekday', 'swapPeriod', 'swapSubject', 'swapTeacher'], { roundTripField: 'reason' });
+
+    const subHtml = rows.renderRecordDetail(sub);
+    check('更多：代課顯示假別、字號、事由', ['公假', '字號1', '帶隊比賽'].every(t => subHtml.includes(t)) && !subHtml.includes('record-detail-group'));
+    const bare = { ...sub, leaveTypeName: '', reason: '' };
+    check('更多：沒值依狀態區分未填寫／讀取中／讀取失敗／無權檢視',
+        rows.renderRecordDetail(bare).includes('未填寫')
+        && rows.renderRecordDetail(bare, { detailState: 'loading' }).includes('讀取中')
+        && rows.renderRecordDetail(bare, { detailState: 'error' }).includes('讀取失敗')
+        && rows.renderRecordDetail(bare, { detailState: 'denied' }).includes('無權檢視'));
+    check('更多：單筆調課（isMultiSwap 恆為 true、無 batchId）不算多重調課',
+        rows.recordGroupInfo({ ...swap, batchId: undefined }) === null && !rows.renderRecordDetail({ ...swap, batchId: undefined }).includes('多重調課'));
+    const g = rows.renderRecordDetail(swap, { group: ok([leg2, swap]) });
+    check('更多：多重調課依送出順序列出同批、標示本筆、缺的算未成立',
+        g.includes('多重調課資訊') && g.includes('共 3 筆：已成立 2 筆、未成立或已刪除 1 筆')
+        && g.indexOf('is-current') < g.indexOf('趙') && (g.match(/本筆/g) || []).length === 1, g);
+    const gp = rows.renderRecordDetail(swap, { group: ok([swap], { pending: [{ ...leg2, recordId: undefined, reqId: 'q', status: 'pending_approval' }], hiddenRecords: 1 }) });
+    check('更多：在途標示待核准，無關的只計數', gp.includes('待核准') && gp.includes('已成立 2 筆、待同意／待核准 1 筆') && gp.includes('另有 1 筆與您無關'), gp);
+    check('更多：在途讀不到時不得宣稱未成立', (() => { const h = rows.renderRecordDetail(swap, { group: ok([swap], { pendingUnknown: true }) }); return h.includes('無法確認') && !h.includes('未成立'); })());
+    const mc = { ...sub, multiCourseGroupId: '100', multiCourseTotal: 2 };
+    check('更多：多節代課列出同組', rows.renderRecordDetail(mc, { group: ok([mc, { ...mc, recordId: 'r9', id: '100_1', period: '第二節' }]) }).includes('多節代課資訊'));
+    check('更多：宣告 1 筆且無其他筆時視同單筆', !rows.renderRecordDetail({ ...swap, batchSize: 1 }, { group: ok([swap]) }).includes('多重調課'));
 }
 
 // 待辦卡片

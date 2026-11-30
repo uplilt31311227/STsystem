@@ -37,6 +37,7 @@ import { prepareSettlementInputs, settlementMissingMessage, mergeBaseMapEdits } 
 import { getCurrentSemesterId } from './modules/v2/semesterState.js';
 import { parseBaseMapText, formatBaseMapText } from './modules/settlementCalculator.js';
 import { filterSameBatch } from './modules/v2/batchGuard.js';
+import { recordGroupInfo, renderRecordDetail } from './modules/v2/htmlRows.js';
 
 // 匯入 Firebase 相關模組
 import {
@@ -4366,95 +4367,47 @@ ${lines.join(NL)}${more}
      * 顯示紀錄詳細資料彈窗
      */
     showRecordDetail(record) {
+        const info = recordGroupInfo(record);
+        const group = info ? {
+            state: 'ok',
+            records: this.dataManager.substituteRecords.filter(r => String(r[info.field] ?? '') === info.id),
+        } : null;
+        this.openRecordDetailModal(renderRecordDetail(record, {
+            group,
+            leaveTypeName: record.leaveTypeName || this.getLeaveTypeName(record.leaveType) || '',
+        }));
+    }
+
+    /**
+     * 開啟「調代課詳細資料」彈窗（V1／V2 共用）。html 必須是 htmlRows.renderRecordDetail 產生的受信任 HTML。
+     * @returns {{update:(html:string)=>void}} update 只在這次開啟的彈窗仍開著時生效
+     */
+    openRecordDetailModal(html) {
         const modal = document.getElementById('record-detail-modal');
         const content = document.getElementById('record-detail-content');
+        const token = this._recordDetailToken = {};
 
-        const typeText = record.type === 'swap' ? '調課' : '代課';
-        const leaveTypeName = record.leaveTypeName || this.getLeaveTypeName(record.leaveType) || '-';
-
-        // esc() 防 XSS：record 所有文字欄位均為使用者/Firestore 可控資料
-        let detailHtml = `
-            <div class="detail-row">
-                <span class="detail-label">異動類型</span>
-                <span class="detail-value">${esc(typeText)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">日期</span>
-                <span class="detail-value">${esc(record.date)} ${esc(record.weekday)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">節次</span>
-                <span class="detail-value">${esc(record.period)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">班級</span>
-                <span class="detail-value">${esc(record.className)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">科目</span>
-                <span class="detail-value">${esc(record.subject)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">原任課教師</span>
-                <span class="detail-value">${esc(record.originalTeacher)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">${record.isSelfSwap ? '調課方式' : '代課教師'}</span>
-                <span class="detail-value">${record.isSelfSwap ? '教師自行調課' : esc(record.substituteTeacher)}</span>
-            </div>
-            <div class="detail-row">
-                <span class="detail-label">假別</span>
-                <span class="detail-value">${esc(leaveTypeName)}</span>
-            </div>
-        `;
-
-        // 公付假別顯示字號/證明
-        if (requiresDocNumber(record.leaveType) && record.docNumber) {
-            const labelText = record.leaveType === '公假' ? '公假字號' :
-                              record.leaveType === '長期病假' ? '核准文號' : '喪假證明';
-            detailHtml += `
-                <div class="detail-row">
-                    <span class="detail-label">${esc(labelText)}</span>
-                    <span class="detail-value">${esc(record.docNumber)}</span>
-                </div>
-            `;
-        }
-
-        // 事由
-        if (record.reason) {
-            detailHtml += `
-                <div class="detail-row">
-                    <span class="detail-label">事由</span>
-                    <span class="detail-value">${esc(record.reason)}</span>
-                </div>
-            `;
-        }
-
-        // 建立時間
-        if (record.createdAt) {
-            const createdDate = new Date(record.createdAt).toLocaleString('zh-TW');
-            detailHtml += `
-                <div class="detail-row">
-                    <span class="detail-label">建立時間</span>
-                    <span class="detail-value">${esc(createdDate)}</span>
-                </div>
-            `;
-        }
-
-        content.innerHTML = detailHtml;
+        content.innerHTML = html;
         modal.classList.remove('hidden');
 
-        // 綁定關閉按鈕
-        document.getElementById('close-modal-btn').onclick = () => {
-            modal.classList.add('hidden');
-        };
-
+        document.getElementById('close-modal-btn').onclick = () => this.closeRecordDetailModal();
         // 點擊背景關閉
         modal.onclick = (e) => {
-            if (e.target === modal) {
-                modal.classList.add('hidden');
-            }
+            if (e.target === modal) this.closeRecordDetailModal();
         };
+        return {
+            update: (next) => {
+                if (this._recordDetailToken === token) content.innerHTML = next;
+            },
+        };
+    }
+
+    /** 關閉並清空彈窗（內容含假別、事由，不留在 DOM）。 */
+    closeRecordDetailModal() {
+        this._recordDetailToken = null;
+        document.getElementById('record-detail-modal')?.classList.add('hidden');
+        const content = document.getElementById('record-detail-content');
+        if (content) content.innerHTML = '';
     }
 
     /**

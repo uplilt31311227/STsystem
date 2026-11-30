@@ -36,7 +36,7 @@ import { assertRuleSafeCaseText } from './modules/v2/caseTextRule.js';
 import { filterSameBatch } from './modules/v2/batchGuard.js';
 import { checkApprovalSeparation } from './modules/v2/approvalPolicy.js';
 import {
-    fmtDate, renderLogRow, renderRecordRow, renderPendingCard, renderConsentDetail, renderApprovalDetail,
+    fmtDate, renderLogRow, renderRecordRow, renderRecordDetail, recordGroupInfo, renderPendingCard, renderConsentDetail, renderApprovalDetail,
     consentActions, approvalActions, mineActions, ROLE_CLASS_WHITELIST, impactMetaHtml
 } from './modules/v2/htmlRows.js';
 import { findScheduleImpact } from './modules/scheduleImpact.js';
@@ -2155,6 +2155,12 @@ async function renderRecordsTab() {
         window.app?.openWeeklySummaryModal?.();
     });
 
+    host.querySelectorAll('.v2-record-more').forEach(btn =>
+        btn.addEventListener('click', () => {
+            const rec = visible.find(x => x.recordId === btn.dataset.id);
+            if (rec) openRecordDetail(rec).catch(err => notifyError(err, '讀取紀錄詳情'));
+        }));
+
     host.querySelectorAll('.v2-download-pdf').forEach(btn =>
         btn.addEventListener('click', () => withBusyButton(btn, `download-pdf:${btn.dataset.id}`, async () => {
             const rec = visible.find(x => x.recordId === btn.dataset.id);
@@ -2182,6 +2188,78 @@ async function renderRecordsTab() {
                 catch (e) { notifyError(e, '刪除紀錄'); }
             })));
     }
+}
+
+/**
+ * 紀錄「更多」彈窗：先以手上資料立即開啟，再補讀假別事由（尚未取得時）與同批紀錄。
+ * 同批資料沿用紀錄頁的可見範圍：一般教師只列出與自己相關的筆，其餘只計數。
+ */
+async function openRecordDetail(rec) {
+    const app = window.app;
+    if (!app?.openRecordDetailModal) return;
+    const _gen = _v2IdentityGen;
+    const info = recordGroupInfo(rec);
+    let record = rec;
+    let group = info ? { state: 'loading' } : null;
+    // 假別與事由存在同一份 private/detail：列表已併入假別就不必再讀
+    let detailState = (rec.leaveType || rec.leaveTypeName) ? 'ok' : 'loading';
+    const html = () => renderRecordDetail(record, { detailState, group });
+    const dialog = app.openRecordDetailModal(html());
+    const refresh = () => { if (!isStaleRender(_gen)) dialog.update(html()); };
+
+    const loadDetail = async () => {
+        if (detailState === 'ok') return;
+        try {
+            const d = (await dataSvc.getRecordDetailsBulkStrict([rec.recordId])).get(rec.recordId);
+            detailState = 'ok';
+            if (d) {
+                record = {
+                    ...record,
+                    leaveType:     d.leaveType     ?? record.leaveType,
+                    leaveTypeName: d.leaveTypeName ?? record.leaveTypeName,
+                    reason:        d.reason        ?? record.reason,
+                };
+            }
+        } catch (err) {
+            detailState = err?.code === 'permission-denied' ? 'denied' : 'error';
+            if (detailState === 'error') console.warn('[V2] 讀取紀錄明細失敗：', err);
+        }
+        refresh();
+    };
+
+    const loadGroup = async () => {
+        if (!info) return;
+        const multiSwap = info.kind === 'multi_swap';
+        try {
+            let pendingUnknown = false;
+            const [recordsRaw, pendingRaw] = await Promise.all([
+                multiSwap ? dataSvc.listSubstituteRecordsByBatch(info.id) : dataSvc.listSubstituteRecordsByMultiCourseGroup(info.id),
+                (multiSwap ? dataSvc.listOpenPendingRequestsByBatch(info.id) : dataSvc.listOpenPendingRequestsByMultiCourseGroup(info.id))
+                    .catch(err => {
+                        console.warn('[V2] 讀取同批在途申請失敗：', err);
+                        pendingUnknown = true;
+                        return [];
+                    }),
+            ]);
+            // 群組 id 是教師可寫入的欄位，只認同一發起者（modules/v2/batchGuard.js）
+            const records = filterSameBatch(rec, recordsRaw)
+                .filter(r => !r.deleted && !r.isDeleted && (!r.status || r.status === REQUEST_STATUS.APPROVED));
+            const pending = filterSameBatch(rec, pendingRaw);
+            const shownRecords = roleSvc.filterRecordsForCurrent(records);
+            const shownPending = roleSvc.filterRecordsForCurrent(pending);
+            group = {
+                state: 'ok', records: shownRecords, pending: shownPending, pendingUnknown,
+                hiddenRecords: records.length - shownRecords.length,
+                hiddenPending: pending.length - shownPending.length,
+            };
+        } catch (err) {
+            console.warn('[V2] 讀取同批紀錄失敗：', err);
+            group = { state: 'error' };
+        }
+        refresh();
+    };
+
+    await Promise.all([loadDetail(), loadGroup()]);
 }
 
 /* ===== Stage 2：學期管理（§6.1 SOP 前半） ===== */
@@ -3532,6 +3610,7 @@ const V2_IDENTITY_CONTENT_HOSTS = ['v2-teachers-admin', 'v2-logs', 'v2-pending-l
  * 必須在套用新 body 角色 class 與重新渲染「之前」呼叫。
  */
 function resetV2ViewState() {
+    window.app?.closeRecordDetailModal?.();   // 「更多」彈窗含假別事由，不得留給下一個身份
     V2_IDENTITY_CONTENT_HOSTS.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = '';
