@@ -80,12 +80,16 @@ export async function run(browser) {
     await put('more_sub0', sub(0), { leaveType: '公假', leaveTypeName: '公假', reason: '帶隊參加科展' });
     await put('more_leg0', leg(0, b), { leaveType: '調課', leaveTypeName: '調課', reason: '課程互換說明' });
     await put('more_leg1', leg(1, c), { leaveType: '調課', leaveTypeName: '調課', reason: '課程互換說明' });
+    // 全員同意的多重調課：單一紀錄，第三位同意人只在 affectedTeacherIds
+    await put('more_ms', { ...leg(0, b), id: 'ms_0', batchId: undefined, batchSize: undefined, requestType: 'multi_swap',
+        className: '全員班', affectedTeacherIds: [a.teacherId, b.teacherId, c.teacherId] }, null);
     // 冒用 batchId：發起者不同
     await put('more_fake', { ...leg(1, c), id: '800_5', initiatedBy: c.teacherId, className: '冒用班' }, null);
     await mustSetDoc(`${school}/pendingRequests/more_req1`, {
         ...sub(1), requestType: 'substitute', status: 'pending_swap_consent', pendingConsentTeacherIds: [b.teacherId], swapConsents: {},
     });
 
+    let errsBeforeOffline = 0, errsAfterOffline = 0;
     const { page } = await loginStable(browser, ACCOUNTS.director);
     try {
         await suite.case('主任：代課顯示請假假別、字號與事由，多節代課列出同組（含待同意）', async () => {
@@ -105,8 +109,13 @@ export async function run(browser) {
             await page.setViewportSize({ width: 1400, height: 950 });
             await shot(page, '14-swap');
         });
-        await suite.case('完整備份與學期封存都含這些資料；刪除後由備份還原逐欄一致，「更多」照常顯示', async () => {
+        await suite.case('全員同意多重調課：標示類型並列出其他同意教師', async () => {
             await closeByEsc(page);
+            const text = await openMore(page, 'more_ms');
+            includes(text, '多重調課・全員同意'); includes(text, c.name);
+            await closeByEsc(page);
+        });
+        await suite.case('完整備份與學期封存都含這些資料；刪除後由備份還原逐欄一致，「更多」照常顯示', async () => {
             const paths = ['more_sub0', 'more_leg0', 'more_leg1'].flatMap(id => [`${school}/substituteRecords/${id}`, `${school}/substituteRecords/${id}/private/detail`]);
             const before = {};
             for (const p of paths) before[p] = (await getDoc(p)).data;
@@ -132,7 +141,7 @@ export async function run(browser) {
             ok(req && req.data.multiCourseGroupId === '900', '備份應含同批在途申請');
 
             for (const p of paths.slice().reverse()) await deleteDoc(p);
-            const rep = await page.evaluate(async (text) => {
+            const rep = await retryOffline(() => page.evaluate(async (text) => {
                 const fmt = await import('./src/js/modules/v2/backupFormat.js');
                 const svc = await import('./src/js/modules/v2/backupService.js');
                 const v = await fmt.parseAndValidateBackupText(text, {});
@@ -140,12 +149,27 @@ export async function run(browser) {
                 const plan = fmt.planRestore({ backup: v.backup, cloud, currentSemesterId: cloud.currentSemester });
                 const report = await svc.executeRestore({ backup: v.backup, plan, cloud, me: null });
                 return { valid: v.ok, create: plan.records.create, report };
-            }, out.text);
+            }, out.text));
             ok(rep.valid && rep.report.ok, JSON.stringify(rep.report));
             ok(['more_sub0', 'more_leg0', 'more_leg1'].every(id => rep.create.includes(id)), `應補回三筆：${rep.create}`);
             for (const p of paths) same((await getDoc(p)).data, before[p], `還原 ${p}`);
             const text = await openMore(page, 'more_sub0');
             for (const t of ['公假', '測字第123號', '帶隊參加科展', '多節代課資訊']) includes(text, t);
+        });
+        await suite.case('離線時同批讀不到：顯示讀取失敗，不得宣稱已成立 0 筆', async () => {
+            await closeByEsc(page);   // 上一案例最後開著「更多」
+            errsBeforeOffline = page.errors.length;
+            await page.context().setOffline(true);
+            try {
+                await page.click('.v2-record-more[data-id="more_leg0"]');
+                await page.waitForFunction(s => /讀取失敗/.test(document.querySelector(s).innerText), CONTENT, { timeout: 60000 });
+                const text = await page.innerText(CONTENT);
+                ok(!/已成立 0 筆|未成立或已刪除/.test(text), text);
+            } finally {
+                await page.context().setOffline(false);
+                errsAfterOffline = page.errors.length;
+            }
+            await closeByEsc(page);
         });
         await suite.case('登出時彈窗關閉且內容清空', async () => {
             await page.evaluate(() => window.firebaseModules.signOut(window.firebaseModules.getAuth()));
@@ -153,7 +177,9 @@ export async function run(browser) {
                 && document.querySelector(s).innerHTML === '', CONTENT, { timeout: 20000 });
         });
         await suite.case('過程沒有 console 錯誤', async () => {
-            const errs = realErrors(page).filter(e => !/client is offline/.test(e)); // emulator 偶發 offline，README 已記錄
+            // 離線案例期間的網路錯誤是刻意製造的，不算
+            const offline = new Set(page.errors.slice(errsBeforeOffline, errsAfterOffline));
+            const errs = realErrors(page).filter(e => !/client is offline/.test(e) && !offline.has(e)); // emulator 偶發 offline，README 已記錄
             ok(errs.length === 0, errs.join('\n'));
         });
     } finally {

@@ -728,11 +728,12 @@ export async function listSubstituteRecordsPage({ pageSize = DEFAULT_PAGE_SIZE, 
  * 靠 batchId 串回同一批）。單欄位相等查詢，走自動索引，不需複合索引。
  * rules：substituteRecords read 為 isMember，教師亦可讀（顯示過濾在前端）。
  */
-export async function listSubstituteRecordsByBatch(batchId) {
+export async function listSubstituteRecordsByBatch(batchId, { fromServer = false } = {}) {
     if (!batchId) return [];
     const fs   = await getV2Firestore();
     const col  = fs.collection(fs.db, SCHEMA_PATHS.substituteCol());
-    const snap = await fs.getDocs(fs.query(col, fs.where('batchId', '==', String(batchId))));
+    // fromServer：「更多」彈窗要計算已成立／未成立筆數，不可用可能殘缺的本機快取（讀不到伺服器就丟錯）
+    const snap = await (fromServer ? fs.getDocsFromServer : fs.getDocs)(fs.query(col, fs.where('batchId', '==', String(batchId))));
     return snap.docs.map(d => ({ ...d.data(), recordId: d.id }));
 }
 
@@ -760,11 +761,11 @@ export async function listOpenPendingRequestsByBatch(batchId) {
  * 多節代課：同一 multiCourseGroupId 的已成立紀錄（「更多」彈窗用；單欄位等值查詢，不需複合索引）。
  * 群組 id 是可被指定的資料欄位，呼叫端須以 filterSameBatch 過濾。
  */
-export async function listSubstituteRecordsByMultiCourseGroup(groupId) {
+export async function listSubstituteRecordsByMultiCourseGroup(groupId, { fromServer = false } = {}) {
     if (!groupId) return [];
     const fs   = await getV2Firestore();
     const col  = fs.collection(fs.db, SCHEMA_PATHS.substituteCol());
-    const snap = await fs.getDocs(fs.query(col, fs.where('multiCourseGroupId', '==', String(groupId))));
+    const snap = await (fromServer ? fs.getDocsFromServer : fs.getDocs)(fs.query(col, fs.where('multiCourseGroupId', '==', String(groupId))));
     return snap.docs.map(d => ({ ...d.data(), recordId: d.id }));
 }
 

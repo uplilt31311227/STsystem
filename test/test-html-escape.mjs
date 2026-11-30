@@ -212,6 +212,11 @@ checkRender('紀錄列(非 approver)', r => rows.renderRecordRow(r, false), recB
     check('更多：在途讀不到時不得宣稱未成立', (() => { const h = rows.renderRecordDetail(swap, { group: ok([swap], { pendingUnknown: true }) }); return h.includes('無法確認') && !h.includes('未成立'); })());
     const mc = { ...sub, multiCourseGroupId: '100', multiCourseTotal: 2 };
     check('更多：多節代課列出同組', rows.renderRecordDetail(mc, { group: ok([mc, { ...mc, recordId: 'r9', id: '100_1', period: '第二節' }]) }).includes('多節代課資訊'));
+    const ms = { ...swap, batchId: undefined, requestType: 'multi_swap' };
+    const msHtml = rows.renderRecordDetail(ms, { consentNames: ['趙', '<b>錢'] });
+    check('更多：全員同意多重調課標示類型並列出其他同意教師（跳脫）',
+        msHtml.includes('多重調課・全員同意') && msHtml.includes('趙、&lt;b&gt;錢') && !msHtml.includes('<b>錢'), msHtml);
+    check('更多：全員同意多重調課姓名讀取中', rows.renderRecordDetail(ms, { consentNames: null }).includes('讀取中'));
     check('更多：宣告 1 筆且無其他筆時視同單筆', !rows.renderRecordDetail({ ...swap, batchSize: 1 }, { group: ok([swap]) }).includes('多重調課'));
 }
 

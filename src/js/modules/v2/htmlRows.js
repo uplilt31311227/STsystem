@@ -331,15 +331,18 @@ function renderRecordGroup(r, info, group) {
  *        detailState：假別事由讀取狀態，值為空時才影響文字，不可把「讀不到」顯示成「未填」
  *        group：{state, records, pending, hiddenRecords, hiddenPending, pendingUnknown}；單筆紀錄不看
  */
-export function renderRecordDetail(r, { detailState = 'ok', group = null, leaveTypeName = '' } = {}) {
+export function renderRecordDetail(r, { detailState = 'ok', group = null, leaveTypeName = '', consentNames = [] } = {}) {
     const swap = isSwapRecord(r);
     const info = recordGroupInfo(r);
     // 宣告只有 1 筆、同批也沒有其他筆：等同單筆，不顯示群組區
     const groupSize = group && group.state === 'ok'
         ? (group.records || []).length + (group.pending || []).length + toNum(group.hiddenRecords) + toNum(group.hiddenPending) : 0;
     const showGroup = info && !(info.total <= 1 && group && group.state === 'ok' && groupSize <= 1);
+    // 全員同意的多重調課是一張申請、多位同意人（requestType multi_swap，無 batchId）
+    const consentMulti = swap && r.requestType === REQUEST_TYPES.MULTI_SWAP;
     const typeText = (swap ? '調課' : (r.type || '代課'))
         + (showGroup ? (info.kind === 'multi_swap' ? '（多重調課）' : '（多節代課）') : '')
+        + (consentMulti && !showGroup ? '（多重調課・全員同意）' : '')
         + (r.isSelfSwap ? '・教師自行調課' : '');
     const emptyText = ({ loading: '讀取中…', error: '讀取失敗，請關閉後再試一次', denied: '未填寫或無權檢視' })[detailState] || '未填寫';
     const empty = `<span class="muted">${emptyText}</span>`;
@@ -349,6 +352,10 @@ export function renderRecordDetail(r, { detailState = 'ok', group = null, leaveT
     if (swap) {
         rows.push(recordDetailRow('時段 A', `${escapeHtml(describeSlotA(r) || '（未註明）')}<br>${escapeHtml(r.originalTeacher || '')}`));
         rows.push(recordDetailRow('時段 B', `${escapeHtml(describeSlotB(r) || '（未註明）')}<br>${escapeHtml(r.swapTeacher || r.substituteTeacher || '')}`));
+        if (consentMulti) {
+            rows.push(recordDetailRow('其他同意教師', consentNames === null ? '<span class="muted">讀取中…</span>'
+                : consentNames.length ? escapeHtml(consentNames.join('、')) : '<span class="muted">（未記錄）</span>'));
+        }
         rows.push(recordDetailRow('說明', r.reason ? escapeHtml(r.reason) : empty));
     } else {
         rows.push(recordDetailRow('日期節次', escapeHtml([r.date, `${r.weekday || ''}${r.period || ''}`].filter(Boolean).join(' '))));

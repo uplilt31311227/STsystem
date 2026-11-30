@@ -2203,7 +2203,10 @@ async function openRecordDetail(rec) {
     let group = info ? { state: 'loading' } : null;
     // 假別與事由存在同一份 private/detail：列表已併入假別就不必再讀
     let detailState = (rec.leaveType || rec.leaveTypeName) ? 'ok' : 'loading';
-    const html = () => renderRecordDetail(record, { detailState, group });
+    // 全員同意的多重調課（單一申請、多位同意人）：同意人 id 只留在 affectedTeacherIds，對名冊轉成姓名
+    const isConsentMulti = rec.requestType === REQUEST_TYPES.MULTI_SWAP;
+    let consentNames = isConsentMulti ? null : [];
+    const html = () => renderRecordDetail(record, { detailState, group, consentNames });
     const dialog = app.openRecordDetailModal(html());
     const refresh = () => { if (!isStaleRender(_gen)) dialog.update(html()); };
 
@@ -2233,7 +2236,8 @@ async function openRecordDetail(rec) {
         try {
             let pendingUnknown = false;
             const [recordsRaw, pendingRaw] = await Promise.all([
-                multiSwap ? dataSvc.listSubstituteRecordsByBatch(info.id) : dataSvc.listSubstituteRecordsByMultiCourseGroup(info.id),
+                multiSwap ? dataSvc.listSubstituteRecordsByBatch(info.id, { fromServer: true })
+                    : dataSvc.listSubstituteRecordsByMultiCourseGroup(info.id, { fromServer: true }),
                 (multiSwap ? dataSvc.listOpenPendingRequestsByBatch(info.id) : dataSvc.listOpenPendingRequestsByMultiCourseGroup(info.id))
                     .catch(err => {
                         console.warn('[V2] 讀取同批在途申請失敗：', err);
@@ -2244,6 +2248,8 @@ async function openRecordDetail(rec) {
             // 群組 id 是教師可寫入的欄位，只認同一發起者（modules/v2/batchGuard.js）
             const records = filterSameBatch(rec, recordsRaw)
                 .filter(r => !r.deleted && !r.isDeleted && (!r.status || r.status === REQUEST_STATUS.APPROVED));
+            // 本筆就是已成立紀錄：查詢結果沒有它（索引延遲等）時一律補上，不可算成「未成立」
+            if (!records.some(r => r.recordId === rec.recordId)) records.push(rec);
             const pending = filterSameBatch(rec, pendingRaw);
             const shownRecords = roleSvc.filterRecordsForCurrent(records);
             const shownPending = roleSvc.filterRecordsForCurrent(pending);
@@ -2259,7 +2265,21 @@ async function openRecordDetail(rec) {
         refresh();
     };
 
-    await Promise.all([loadDetail(), loadGroup()]);
+    const loadConsent = async () => {
+        if (!isConsentMulti) return;
+        const known = new Set([rec.initiatedBy, rec.originalTeacherId, rec.swapTeacherId, rec.substituteTeacherId, rec.approvedBy, rec.adminOperatorId].filter(Boolean));
+        const ids = (Array.isArray(rec.affectedTeacherIds) ? rec.affectedTeacherIds : []).filter(id => id && !known.has(id));
+        try {
+            const byId = new Map((await dataSvc.listTeachers()).map(t => [t.teacherId, t.name]));
+            consentNames = ids.map(id => byId.get(id) || '（名冊查無此教師）');
+        } catch (err) {
+            console.warn('[V2] 讀取教師名冊失敗：', err);
+            consentNames = ids.map(() => '（讀取失敗）');
+        }
+        refresh();
+    };
+
+    await Promise.all([loadDetail(), loadGroup(), loadConsent()]);
 }
 
 /* ===== Stage 2：學期管理（§6.1 SOP 前半） ===== */
