@@ -526,5 +526,37 @@ const val = await fmt.parseAndValidateBackupText(built.text, { schoolId: 't' });
         F.docs.get(`${P}/teachers/tch_g4`)?.email === null && emailKeys().length === 0 && plan.teachers.emailCleared[0]?.email === 'chief@example.edu.tw');
 }
 
+/* ====================== H. 「更多」彈窗資料：匯出→清空→還原逐欄一致 ====================== */
+{
+    asRole('director');
+    seedCloud({ nCur: 0, nOld: 0 });
+    const base = { semesterId: '115-1', status: 'approved', date: '2026-09-07', weekday: '週一', period: '第一節', className: '7年1班', subject: '國文',
+        originalTeacher: 'T1', originalTeacherId: 'tch_01', substituteTeacher: 'T2', substituteTeacherId: 'tch_02', initiatedBy: 'tch_01', initiatedByName: 'T1',
+        approvedBy: 'tch_03', approvedByName: 'T3', approvedAt: '2026-09-01T01:00:00.000Z', createdAt: '2026-09-01T00:00:00.000Z', affectedTeacherIds: ['tch_01', 'tch_02'] };
+    const sub = { ...base, id: '900_0', type: '代課', docNumber: '測字第123號', isMultiCourse: true, multiCourseGroupId: '900', multiCourseIndex: 0, multiCourseTotal: 2 };
+    const leg = { ...base, id: '800_0', type: '調課', swapDate: '2026-09-10', swapWeekday: '週四', swapPeriod: '第四節', swapSubject: '數學', swapTeacher: 'T2', swapTeacherId: 'tch_02',
+        isMultiSwap: true, batchId: '800', batchSize: 2, adminOperatorId: 'tch_03', adminOperatorName: 'T3' };
+    const want = {
+        'substituteRecords/h_sub': sub, 'substituteRecords/h_sub/private/detail': { leaveType: '公假', leaveTypeName: '公假', reason: '帶隊參加科展', allowedTeacherIds: ['tch_01', 'tch_02'] },
+        'substituteRecords/h_leg': leg, 'substituteRecords/h_leg/private/detail': { leaveType: '調課', leaveTypeName: '調課', reason: '課程互換', allowedTeacherIds: ['tch_01', 'tch_02'] },
+        'pendingRequests/h_req': { ...sub, id: '900_1', multiCourseIndex: 1, status: 'pending_swap_consent', requestType: 'substitute' },
+        'pendingRequests/h_req/private/detail': { leaveType: '公假', leaveTypeName: '公假', reason: '帶隊參加科展', allowedTeacherIds: ['tch_01'] },
+    };
+    for (const [k, v] of Object.entries(want)) F.docs.set(`${P}/${k}`, v);
+    const b = await ctl.buildCloudBackup();
+    const v = await fmt.parseAndValidateBackupText(b.text, { schoolId: 't' });
+    const find = (list, id) => v.backup[list].find(r => r.id === id);
+    check('H 備份檔：紀錄與明細逐欄一致（事由、字號、多重調課、多節代課、代發、核准）',
+        v.ok && ['h_sub', 'h_leg'].every(id => same(find('substituteRecords', id).data, want[`substituteRecords/${id}`])
+            && same(find('substituteRecords', id).private, want[`substituteRecords/${id}/private/detail`])));
+    check('H 備份檔：同批在途申請與其事由也在檔內',
+        same(find('pendingRequests', 'h_req').data, want['pendingRequests/h_req']) && same(find('pendingRequests', 'h_req').private, want['pendingRequests/h_req/private/detail']));
+    for (const k of Object.keys(want)) F.docs.delete(`${P}/${k}`);
+    const cl = fmt.cloudStateFromSections(await svc.collectCloudBackupSections({ includeDetails: false, includeImports: false }));
+    const pl = fmt.planRestore({ backup: v.backup, cloud: cl, currentSemesterId: '115-1' });
+    const rp = await svc.executeRestore({ backup: v.backup, plan: pl, cloud: cl, me: null });
+    check('H 還原後紀錄與明細逐欄一致', rp.ok && Object.entries(want).filter(([k]) => k.startsWith('substituteRecords/')).every(([k, x]) => same(F.docs.get(`${P}/${k}`), x)));
+}
+
 process.stdout.write(`\n${failed ? '失敗' : '全部通過'}：通過 ${passed}、失敗 ${failed}\n`);
 process.exit(failed ? 1 : 0);

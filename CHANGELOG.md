@@ -6,7 +6,7 @@
 - 多重調課（同 `batchId`）與一次多節代課（同 `multiCourseGroupId`）列出同批各筆、標示本筆，並統計已成立、待同意／待核准、未成立或已刪除。同批以 `filterSameBatch` 排除冒用批次 id 者；一般教師沿用紀錄頁可見範圍，與自己無關的只計數。
 - V1 彈窗改用同一個渲染函式（`htmlRows.renderRecordDetail`），修正調課被顯示成「代課」。關閉彈窗、登出或換身份時清空內容。
 - 未改動 `firestore.rules` 與資料結構。快取版本 CSS 2.8.4、app.js 1.14.11、v2-app.js 0.1.27。
-- 測試：`test-html-escape`（內容、跳脫、邊界）、`test/e2e/e2e-14-record-more.mjs`。
+- 測試：`test-html-escape`（內容、跳脫、邊界）、`test/e2e/e2e-14-record-more.mjs`；匯出／備份／還原對假別、事由、字號、同批欄位的逐欄一致由 `test-backup-restore`、`scripts-firestore-backup`、e2e-14 驗證。
 
 ## [2026-11-23] 代課改為雙簽：教師發起代課須經代課教師同意（rules v2.20，2026-11-24 已部署）
 

@@ -10,13 +10,17 @@
 import { loginStable, gotoTab, shot, realErrors, ACCOUNTS } from './helpers.mjs';
 import { Suite, ok, includes } from '../scenarios/harness.mjs';
 import { seedAll } from '../emulator/seed.mjs';
-import { mustSetDoc } from '../emulator/emu-client.mjs';
+import { mustSetDoc, getDoc, deleteDoc } from '../emulator/emu-client.mjs';
+
+const sorted = v => Array.isArray(v) ? v.map(sorted)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+const same = (a, b, msg) => ok(JSON.stringify(sorted(a)) === JSON.stringify(sorted(b)), `${msg} 不一致：${JSON.stringify(a)} / ${JSON.stringify(b)}`);
 
 const CONTENT = '#record-detail-content';
 
 async function openMore(page, recordId) {
-    // 登入後載入遮罩期間頁面為 inert，等它解除再操作（本機 emulator 很慢）
-    await page.waitForFunction(() => !document.querySelector('[data-tab="records"]')?.closest('[inert]'), null, { timeout: 120000 });
+    // 課表送達前頁籤為鎖定（aria-disabled），等解鎖再操作（本機 emulator 約 30 秒以上）
+    await page.waitForFunction(() => { const t = document.querySelector('[data-tab="records"]'); return t && t.getAttribute('aria-disabled') !== 'true' && !t.closest('[inert]'); }, null, { timeout: 120000 });
     await gotoTab(page, 'records', 1500);
     const btn = `.v2-record-more[data-id="${recordId}"]`;
     await page.waitForSelector(btn, { timeout: 90000 });
@@ -89,6 +93,48 @@ export async function run(browser) {
             ok(await page.evaluate(s => { const e = document.querySelector(s); return e.scrollWidth <= e.clientWidth + 1; }, CONTENT), '手機版不可橫向溢出');
             await page.setViewportSize({ width: 1400, height: 950 });
             await shot(page, '14-swap');
+        });
+        await suite.case('完整備份與學期封存都含這些資料；刪除後由備份還原逐欄一致，「更多」照常顯示', async () => {
+            await closeByEsc(page);
+            const paths = ['more_sub0', 'more_leg0', 'more_leg1'].flatMap(id => [`${school}/substituteRecords/${id}`, `${school}/substituteRecords/${id}/private/detail`]);
+            const before = {};
+            for (const p of paths) before[p] = (await getDoc(p)).data;
+
+            // 與畫面「匯出完整備份」「學期封存」同一組模組與登入身分（套用 firestore.rules）
+            const out = await page.evaluate(async (sid) => {
+                const ctl = await import('./src/js/modules/v2/backupController.js');
+                const svc = await import('./src/js/modules/v2/schoolDataService.js');
+                const { text } = await ctl.buildCloudBackup();
+                const archive = await svc.listSubstituteRecordsBySemesterForArchive(sid);
+                const details = await svc.getRecordDetailsBulkStrict(archive.map(r => r.recordId));
+                return { text, archive: archive.map(r => ({ ...r, private: details.get(r.recordId) || null })) };
+            }, tpl.semesterId);
+            const bk = JSON.parse(out.text);
+            for (const id of ['more_sub0', 'more_leg0', 'more_leg1']) {
+                const [pub, priv] = [before[`${school}/substituteRecords/${id}`], before[`${school}/substituteRecords/${id}/private/detail`]];
+                const r = bk.substituteRecords.find(x => x.id === id);
+                same(r.data, pub, `備份 ${id}`); same(r.private, priv, `備份 ${id} 明細`);
+                const { recordId, private: ap, ...adata } = out.archive.find(x => x.recordId === id);
+                same(adata, pub, `封存 ${id}`); same(ap, priv, `封存 ${id} 明細`);
+            }
+            const req = bk.pendingRequests.find(x => x.id === 'more_req1');
+            ok(req && req.data.multiCourseGroupId === '900', '備份應含同批在途申請');
+
+            for (const p of paths.slice().reverse()) await deleteDoc(p);
+            const rep = await page.evaluate(async (text) => {
+                const fmt = await import('./src/js/modules/v2/backupFormat.js');
+                const svc = await import('./src/js/modules/v2/backupService.js');
+                const v = await fmt.parseAndValidateBackupText(text, {});
+                const cloud = fmt.cloudStateFromSections(await svc.collectCloudBackupSections({ includeDetails: false, includeImports: false }));
+                const plan = fmt.planRestore({ backup: v.backup, cloud, currentSemesterId: cloud.currentSemester });
+                const report = await svc.executeRestore({ backup: v.backup, plan, cloud, me: null });
+                return { valid: v.ok, create: plan.records.create, report };
+            }, out.text);
+            ok(rep.valid && rep.report.ok, JSON.stringify(rep.report));
+            ok(['more_sub0', 'more_leg0', 'more_leg1'].every(id => rep.create.includes(id)), `應補回三筆：${rep.create}`);
+            for (const p of paths) same((await getDoc(p)).data, before[p], `還原 ${p}`);
+            const text = await openMore(page, 'more_sub0');
+            for (const t of ['公假', '測字第123號', '帶隊參加科展', '多節代課資訊']) includes(text, t);
         });
         await suite.case('登出時彈窗關閉且內容清空', async () => {
             await page.evaluate(() => window.firebaseModules.signOut(window.firebaseModules.getAuth()));
