@@ -91,6 +91,7 @@ export async function run(browser) {
                 ok(tabs.includes(t), `平台管理員應看得到頁籤 ${t}（實際：${tabs.join(', ')}）`);
             }
             includes(await page.innerText('#user-name'), '平台管理員', '右上角名稱標示平台管理員');
+            ok((await page.innerText('#user-name .v2-role-tag')).trim() === '管理員', '角色標籤應為「管理員」');
             const banner = await page.innerText('#v2-platform-banner');
             includes(banner, '平台管理員模式', '頂端橫幅');
             includes(banner, alphaId, '橫幅標示目前學校');

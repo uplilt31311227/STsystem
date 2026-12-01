@@ -6140,7 +6140,7 @@ async function bootstrap() {
 
             renderPlatformBanner(identity);
             applySubmitButtonLabels();
-            // 平台管理員的 identity.name 就是「平台管理員」（見 authGuardV2.PLATFORM_ADMIN_NAME），角色標籤沿用「教務主任」（以主任身分操作）
+            // 平台管理員的 identity.name 就是「平台管理員」（見 authGuardV2.PLATFORM_ADMIN_NAME），角色標籤顯示「管理員」（權限仍是以主任身分操作）
             const roleLabelMap = { director: '教務主任', section_chief: '教學組長', teacher: '教師' };
             const nameSpan = document.getElementById('user-name');
             if (nameSpan) {
@@ -6148,7 +6148,8 @@ async function bootstrap() {
                 // 以 DOM API 建節點，姓名只當文字節點。
                 const roleTag = document.createElement('span');
                 roleTag.className = 'v2-role-tag ' + pickAllowed(identity.role, ROLE_CLASS_WHITELIST);
-                roleTag.textContent = Object.hasOwn(roleLabelMap, identity.role) ? roleLabelMap[identity.role] : '教師';
+                roleTag.textContent = identity.isPlatformAdmin ? '管理員'
+                    : Object.hasOwn(roleLabelMap, identity.role) ? roleLabelMap[identity.role] : '教師';
                 const nameText = document.createElement('span');
                 nameText.className = 'user-name-text';
                 nameText.textContent = String(identity.name ?? '');
