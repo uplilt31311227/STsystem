@@ -51,6 +51,7 @@ import {
 import { buildPreImportBackup } from './modules/scheduleImportHistory.js';
 import { renderBackupAdmin, exportCloudBackup, exportBackupBeforeClear } from './modules/v2/backupController.js';
 import { v2MirrorKey } from './modules/localDataCleanup.js';
+import { RECORD_SORT_MODES, DEFAULT_RECORD_SORT, isValidRecordSort, sortRecordsForView } from './modules/v2/recordSort.js';
 
 /* ===== 樣式注入 ===== */
 
@@ -2032,9 +2033,9 @@ async function renderRecordsTab() {
     )).sort((a, b) => a.localeCompare(b, 'zh-TW'));
 
     // 起訖日已在資料來源層處理（v2GetRecordsInRange），這裡只再做教師姓名的純前端過濾。
-    const displayed = legacyFiltered
+    const displayed = sortRecordsForView(legacyFiltered
         .filter(r => !_v2RecordsFilterTeacher ||
-            [r.originalTeacher, r.substituteTeacher, r.swapTeacher].includes(_v2RecordsFilterTeacher));
+            [r.originalTeacher, r.substituteTeacher, r.swapTeacher].includes(_v2RecordsFilterTeacher)), _v2RecordsSort);
 
     // 課表／教師異動後受影響的未來紀錄（P6）：以目前課表與教師名單即時比對，只提示不改資料
     const impactMapRecords = computeImpactMap({ records: displayed });
@@ -2081,6 +2082,10 @@ async function renderRecordsTab() {
                 </div>
                 <button class="btn btn-secondary btn-sm v2-approver-only" id="v2-print-weekly-summary-btn" title="以週為單位彙整本週所有調代課，產生 1 份 PDF 精簡列印">📄 列印本週彙整</button>
             </div>
+        </div>
+        <div class="v2-records-sort" role="group" aria-label="排序方式">
+            <span class="v2-records-sort-label">排序</span>
+            ${RECORD_SORT_MODES.map(m => `<button type="button" class="btn btn-sm ${m.key === _v2RecordsSort ? 'btn-primary' : 'btn-secondary'} v2-records-sort-btn" data-sort="${m.key}" aria-pressed="${m.key === _v2RecordsSort}">${escapeHtml(m.label)}</button>`).join('')}
         </div>
         ${viewingHistorySemester ? `
         <p class="muted" style="margin:0.5rem 0;">
@@ -2132,6 +2137,15 @@ async function renderRecordsTab() {
         _v2RecordsLegacyFilter = e.target.value;
         renderRecordsTab();
     });
+
+    host.querySelectorAll('.v2-records-sort-btn').forEach(btn =>
+        btn.addEventListener('click', () => {
+            const mode = btn.dataset.sort;
+            if (!isValidRecordSort(mode) || mode === _v2RecordsSort) return;
+            _v2RecordsSort = mode;
+            try { localStorage.setItem(V2_RECORDS_SORT_KEY, mode); } catch (_) { /* 私密瀏覽：只在本次生效 */ }
+            renderRecordsTab();
+        }));
 
     document.getElementById('v2-record-semester')?.addEventListener('change', (e) => {
         _v2RecordsSemesterFilter = e.target.value;
@@ -3587,6 +3601,12 @@ function isStaleRender(gen) { return gen !== _v2IdentityGen; }
 // Phase 5：全校紀錄頁籤的 legacy 篩選狀態（'all' | 'new' | 'legacy'），純前端顯示用，
 // 跨 renderRecordsTab 重繪需持續保留使用者的選擇，故拉到 module 層級。
 let _v2RecordsLegacyFilter = 'all';
+// 紀錄頁排序方式（顯示層偏好，記在本機；跨身份共用無妨，不在身份切換時重設）
+const V2_RECORDS_SORT_KEY = 'stsystem.v2.recordsSort';
+let _v2RecordsSort = (() => {
+    try { const v = localStorage.getItem(V2_RECORDS_SORT_KEY); return isValidRecordSort(v) ? v : DEFAULT_RECORD_SORT; }
+    catch (_) { return DEFAULT_RECORD_SORT; }
+})();
 
 // Stage 5（F1 方式補篩選）：起訖日／教師純前端顯示過濾，跨 renderRecordsTab 重繪保留選擇。
 // Stage 1 起：教師純前端過濾（同 Phase 5）；起訖日改為下推到 Firestore 查詢

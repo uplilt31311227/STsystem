@@ -21,6 +21,7 @@ const MAP = {
     '11': './e2e-11-platform-admin.mjs',
     '12': './e2e-12-school-finder.mjs',
     '14': './e2e-14-record-more.mjs',
+    '15': './e2e-15-records-sort.mjs',
 };
 if (!MAP[n]) { console.error(`用法：node test/e2e/run-one.mjs ${Object.keys(MAP).join('|')}`); process.exit(2); }
 

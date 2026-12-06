@@ -1027,3 +1027,7 @@ body.v2-locked #v2-auth-gate {
 /* V2 設定頁：左欄只有 V1 雲端同步卡（v1-only），V2 隱藏它時整欄收起，右欄獨佔 */
 body.v2-active .settings-left { display: none; }
 body.v2-active .settings-layout { grid-template-columns: 1fr; }
+
+/* 紀錄頁排序按鈕列 */
+.v2-records-sort { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1, 4px); margin: 0 0 var(--sp-3); }
+.v2-records-sort-label { font-size: var(--fs-sm); color: #6b7280; margin-right: var(--sp-1, 4px); }
