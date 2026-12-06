@@ -277,14 +277,35 @@ async function enterPlatformPickFlow(user, errorMessage = null) {
     _v2ApplyState = null;
     lockV2App();
     renderAuthGate();
+    let directory = [];
     try {
-        _v2PlatformPick.schools = await schoolAppSvc.listSchoolDirectory();
+        directory = await schoolAppSvc.listSchoolDirectory();
     } catch (e) {
         console.warn('[v2] 讀取學校名錄失敗（仍可手動輸入學校代碼）:', e);
+    }
+    try {
+        _v2PlatformPick.schools = await withAliasedSchools(directory);
     } finally {
         if (_v2PlatformPick) _v2PlatformPick.loading = false;
         renderAuthGate();
     }
+}
+
+/**
+ * 名錄（schoolDirectory）只含 Stage 4 之後核准的學校；早於該機制的學校（別名表裡的 inhu）不在名錄內，
+ * 選校畫面會變成空的。這裡把別名表的學校補進清單（校名取自教育部代碼檔，讀不到就只顯示代碼）。
+ */
+async function withAliasedSchools(directory) {
+    const list = [...(directory || [])];
+    const missing = Object.entries(SCHOOL_ID_ALIASES).filter(([, sid]) => !list.some(s => s.schoolId === sid));
+    if (!missing.length) return list;
+    let codes = [];
+    try { codes = await loadSchoolCodes(); } catch (_) { /* 代碼檔讀不到：只顯示代碼 */ }
+    for (const [code, sid] of missing) {
+        const hit = codes.find(s => s.c === code);
+        list.push({ schoolId: sid, schoolName: hit?.n || code });
+    }
+    return list.sort((a, b) => a.schoolId.localeCompare(b.schoolId));
 }
 
 function renderPlatformPickContent(state) {
@@ -313,7 +334,8 @@ function bindPlatformPickActions(gate) {
     gate.querySelectorAll('.v2-platform-pick-btn').forEach(btn =>
         btn.addEventListener('click', () => choose(btn.dataset.school)));
     gate.querySelector('#v2-platform-enter')?.addEventListener('click', () => {
-        const id = (gate.querySelector('#v2-platform-school-id')?.value || '').trim().toLowerCase();
+        // 輸入教育部代碼時先轉成實際 schoolId（如 183511 → inhu）
+        const id = schoolIdForCode(gate.querySelector('#v2-platform-school-id')?.value || '');
         if (!schoolAppSvc.isValidSchoolIdFormat(id)) { notify('學校代碼格式不正確（小寫英數、底線、連字號，最多 50 字）', 'warning'); return; }
         choose(id);
     });
@@ -6101,7 +6123,8 @@ async function bootstrap() {
             let identity;
             if (_v2IsPlatformAdmin && platformChoice !== PLATFORM_CHOICE_NORMAL) {
                 try {
-                    identity = await authGuard.resolvePlatformAdminIdentity(googleUser, platformChoice);
+                    // 舊版可能存下教育部代碼（183511），進校前一律轉成實際 schoolId
+                    identity = await authGuard.resolvePlatformAdminIdentity(googleUser, schoolIdForCode(platformChoice));
                 } catch (e) {
                     console.warn('[v2] 平台管理員進入學校失敗:', e);
                     writePlatformChoice(user.uid, null);

@@ -149,6 +149,28 @@ export async function run(browser) {
             ok(!(await isSignedIn(page)), '不應進入系統');
             await shot(page, '11-no-such-school');
         });
+
+        await suite.case('名錄沒有的舊校 inhu 仍列在選校清單；輸入教育部代碼 183511 會轉成 inhu 進入', async () => {
+            // inhu 早於 schoolDirectory 機制，名錄裡沒有它；只建 config/main 模擬正式站現況
+            await mustSetDoc(`schools/inhu/config/main`, { schoolName: '內湖測試校', currentSemester: semesterId });
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await page.waitForSelector('#v2-platform-school-id', { timeout: LOGIN_TIMEOUT_MS });
+            await page.waitForSelector('.v2-platform-pick-btn[data-school="inhu"]', { timeout: 30000 });
+            includes(await page.innerText('.v2-platform-pick-btn[data-school="inhu"]'), '內湖國中', '按鈕校名取自教育部代碼檔');
+            await shot(page, '11-picker-inhu');
+            await page.fill('#v2-platform-school-id', '183511');
+            await page.click('#v2-platform-enter');
+            ok(await waitSignedIn(page), '輸入 183511 應進入 inhu');
+            includes(await page.innerText('#v2-platform-banner'), 'inhu', '橫幅標示 inhu');
+        });
+
+        await suite.case('本機殘留舊選擇「183511」：登入時自動轉成 inhu，不再卡在「找不到學校」', async () => {
+            await page.evaluate(uid => localStorage.setItem(`stsystem.platformSchool.${uid}`, '183511'), paUid);
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            ok(await waitSignedIn(page), '應直接進入 inhu');
+            includes(await page.innerText('#v2-platform-banner'), 'inhu', '橫幅標示 inhu');
+            ok(!(await bodyText(page)).includes('找不到學校'), '不應出現找不到學校');
+        });
     } finally {
         await page.close();
     }
