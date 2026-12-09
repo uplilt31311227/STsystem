@@ -1371,7 +1371,7 @@ async function renderTeachersAdminTab() {
 
     if (isStaleRender(_gen)) return;   // 期間身份已切換 → 放棄回填教師名單
     host.innerHTML = `
-        ${canRoster && legacyInfo.source ? renderLegacyMigrationCard(legacyInfo) : ''}
+        ${canRoster && legacyInfo.source && !isLegacyCardDismissed(legacyInfo) ? renderLegacyMigrationCard(legacyInfo) : ''}
         <div class="v2-section-header">
             <h3>
                 教師管理
@@ -1756,7 +1756,32 @@ const LEGACY_SOURCE_LABELS = {
     localStorage: '瀏覽器本機 localStorage',
 };
 
+/**
+ * 遷移卡「已處理，不再顯示」：以來源指紋（來源、筆數、最後修改）記在本機。
+ * V1 資料之後若有變動（筆數或修改時間不同），指紋不符，卡片會再出現，不會漏掉新資料。
+ * localStorage 不可用時一律視為未關閉（照常顯示），不影響遷移功能。
+ */
+function legacyCardFingerprint(info) {
+    const sources = Array.isArray(info?.sources) && info.sources.length
+        ? info.sources
+        : [{ source: info?.source, count: info?.count, lastModified: info?.lastModified }];
+    return sources.map(s => `${s.source || ''}:${toNum(s.count)}:${s.lastModified || ''}`).sort().join('|');
+}
+function legacyCardDismissKey(info) {
+    const uid = (Array.isArray(info?.sources) && info.sources[0]?.uid) || 'unknown';
+    return `stsystem.v2.legacyCardDismissed.${uid}`;
+}
+function isLegacyCardDismissed(info) {
+    try { return localStorage.getItem(legacyCardDismissKey(info)) === legacyCardFingerprint(info); }
+    catch (_) { return false; }
+}
+function dismissLegacyCard(info) {
+    try { localStorage.setItem(legacyCardDismissKey(info), legacyCardFingerprint(info)); return true; }
+    catch (_) { return false; }
+}
+
 function renderLegacyMigrationCard(info) {
+    _legacyCardInfo = info;
     const sources = Array.isArray(info.sources) && info.sources.length
         ? info.sources
         : [{ source: info.source, count: info.count, lastModified: info.lastModified }];
@@ -1779,12 +1804,21 @@ function renderLegacyMigrationCard(info) {
                 按下按鈕會先強制下載完整備份 JSON（含上列所有來源的原始資料）才開始遷移；
                 遷移採冪等設計，重複執行不會產生重複紀錄，姓名對不到帳號的舊紀錄仍會匯入並提示。${unionNote}
             </p>
+            <p class="hint">已經遷移過、或確定不需要遷移這些舊資料時，可按「已處理，不再顯示」關閉本提示；舊資料之後若有變動，提示會再出現。</p>
             <button class="btn btn-primary btn-sm" id="v2-legacy-migrate-btn">下載備份並開始遷移</button>
+            <button class="btn btn-secondary btn-sm" id="v2-legacy-dismiss-btn">已處理，不再顯示</button>
         </div>`;
 }
+let _legacyCardInfo = null;
 
 /** 綁定「V1 資料遷移」卡片按鈕事件；卡片未渲染（無舊資料）時安全跳過。 */
 function bindLegacyMigrationCard() {
+    document.getElementById('v2-legacy-dismiss-btn')?.addEventListener('click', () => {
+        if (!_legacyCardInfo || !dismissLegacyCard(_legacyCardInfo)) {
+            notify('此瀏覽器無法記住設定（可能為私密瀏覽），提示下次仍會出現', 'warning');
+        }
+        document.getElementById('v2-legacy-card')?.remove();
+    });
     const btn = document.getElementById('v2-legacy-migrate-btn');
     if (!btn) return;
     btn.addEventListener('click', async () => {
@@ -1813,6 +1847,8 @@ function bindLegacyMigrationCard() {
             if (stats.unmatchedNames.length) parts.push(`${stats.unmatchedNames.length} 位姓名對不到帳號（${stats.unmatchedNames.join('、')}）`);
             if (stats.errors.length) parts.push(`${stats.errors.length} 筆發生錯誤`);
             notify(`遷移完成：${parts.join('／')}`, stats.errors.length ? 'warning' : 'success', 8000);
+            // 全部成功（無錯誤）即視為已處理，重新渲染後不再顯示同一批來源的提示
+            if (!stats.errors.length && _legacyCardInfo) dismissLegacyCard(_legacyCardInfo);
 
             await renderTeachersAdminTab();
             await renderRecordsTab();

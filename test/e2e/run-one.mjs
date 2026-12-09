@@ -20,6 +20,7 @@ const MAP = {
     '10': './e2e-10-keyboard.mjs',
     '11': './e2e-11-platform-admin.mjs',
     '12': './e2e-12-school-finder.mjs',
+    '13': './e2e-13-legacy-card-dismiss.mjs',
     '14': './e2e-14-record-more.mjs',
     '15': './e2e-15-records-sort.mjs',
 };
