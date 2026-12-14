@@ -28,9 +28,11 @@
     "test:rules-p9-authz": "node test/emulator/rules-p9-authz.mjs",
     "test:scripts-p9-admin": "node test/emulator/scripts-p9-admin.mjs",
     "test:scripts-firestore-backup": "node test/emulator/scripts-firestore-backup.mjs",
+    "test:prop": "node test/helpers/run-suite-dir.mjs test/prop prop-",
     "test:rules-all": "npm run test:rules-identity && npm run test:rules-consent && npm run test:rules-field-whitelist && npm run test:rules-hardening && npm run test:rules-workflows && npm run test:rules-v1-backup && npm run test:rules-settlement && npm run test:rules-role-guard && npm run test:rules-schedule-imports && npm run test:rules-record-delete && npm run test:rules-semester-by-date && npm run test:scripts-realign && npm run test:rules-backup-restore && npm run test:rules-records-lock && npm run test:p6-concurrency && npm run test:rules-p7-config && npm run test:rules-teacher-fields && npm run test:rules-p9-authz && npm run test:scripts-p9-admin && npm run test:scripts-firestore-backup && npm run test:rules-matrix"
   },
   "devDependencies": {
+    "fast-check": "4.11.0",
     "firebase-tools": "^15.26.0",
     "papaparse": "^5.5.4",
     "playwright": "^1.58.2",

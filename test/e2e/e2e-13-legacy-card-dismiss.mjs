@@ -6,9 +6,9 @@
  *   3. V1 資料變動（筆數與最後修改不同）→ 指紋不符，卡片再次出現。
  * 開頭自行 seed；不寫入任何學校資料。
  */
-import { loginStable, gotoTab, shot } from './helpers.mjs';
+import { loginStable, gotoTab, shot, waitForIdentityName } from './helpers.mjs';
 import { ACCOUNTS } from './helpers.mjs';
-import { Suite, ok } from '../scenarios/harness.mjs';
+import { Suite, ok, eq } from '../scenarios/harness.mjs';
 import { seedAll } from '../emulator/seed.mjs';
 import { mustSetDoc } from '../emulator/emu-client.mjs';
 
@@ -17,10 +17,30 @@ const rec = (i) => ({
     type: '代課', originalTeacher: '甲', substituteTeacher: '乙', leaveType: '公假', leaveTypeName: '公假',
 });
 
+/**
+ * 重新整理後必須先等身份與頁籤就緒，才能切到教師管理頁；
+ * 否則 emulator 偏慢時 gotoTab 會在頁籤尚不可見時拋錯（B0 基準的失敗點即在此）。
+ */
+async function reloadAndSettle(page) {
+    await page.reload();
+    await waitForIdentityName(page, 90000);
+    await page.waitForSelector('[data-tab="teachers"]', { state: 'visible', timeout: 30000 });
+    // 登入遮罩 #v2-auth-gate（z-index 1100）在「確認身分中」階段仍會攔截所有點擊，
+    // 頁籤與身份文字可能已先出現；必須等遮罩真的消失，後續 click 才不會被擋。
+    await page.waitForFunction(() => {
+        const gate = document.getElementById('v2-auth-gate');
+        return !gate || getComputedStyle(gate).display === 'none';
+    }, null, { timeout: 90000 });
+}
+
+/**
+ * 切到教師管理頁，等到頁面真的渲染完成（出現 .v2-section-header；渲染前只有「載入中…」）才判斷卡片。
+ * 卡片與標頭在同一次 innerHTML 寫入，所以標頭出現後「卡片不存在」才是有效的否定結果。
+ * 逾時直接拋錯判敗，不吞錯。
+ */
 async function cardVisible(page) {
-    await gotoTab(page, 'teachers', 2500);
-    await page.waitForSelector('#v2-teachers-admin-host, .v2-section-header', { timeout: 90000 }).catch(() => {});
-    await page.waitForTimeout(1500);
+    await gotoTab(page, 'teachers', 500);
+    await page.waitForSelector('#v2-teachers-admin .v2-section-header', { state: 'visible', timeout: 90000 });
     return (await page.$('#v2-legacy-card')) !== null;
 }
 
@@ -42,13 +62,18 @@ export async function run(browser) {
         await suite.case('按下關閉後卡片消失，重新整理後仍不出現', async () => {
             await page.click('#v2-legacy-dismiss-btn');
             await page.waitForSelector('#v2-legacy-card', { state: 'detached', timeout: 5000 });
-            await page.reload();
+            // 指紋格式：來源:筆數:最後修改（見 v2-app.js legacyCardFingerprint），鍵為 stsystem.v2.legacyCardDismissed.<uid>
+            const key = `stsystem.v2.legacyCardDismissed.${uid}`;
+            const stored = await page.evaluate((k) => localStorage.getItem(k), key);
+            ok(stored, `localStorage 應有鍵 ${key}（實際：${JSON.stringify(stored)}）`);
+            eq(stored, 'firestore:2:2026-04-01T00:00:00.000Z', '指紋應為「來源:筆數:最後修改」');
+            await reloadAndSettle(page);
             ok(!(await cardVisible(page)), '重新整理後不應再出現');
         });
 
         await suite.case('V1 資料變動後，卡片再次出現', async () => {
             await mustSetDoc(v1Path, { substituteRecords: [rec(1), rec(2), rec(3)], lastModified: '2026-05-01T00:00:00.000Z', version: 1 });
-            await page.reload();
+            await reloadAndSettle(page);
             ok(await cardVisible(page), '資料變動後應再次顯示');
         });
     } finally {
