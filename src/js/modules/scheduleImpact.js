@@ -11,7 +11,10 @@
  *   - 申請指定的班級時段，在「當日有效課表」（排除自己這一筆後套用其他已成立的調課）上的任課者，
  *     與申請當時認定的任課者不同，或該時段已經沒有課
  */
-import { applySwapsToSchedule, isEstablishedRecord } from './slotOccupancy.js';
+import {
+    isEstablishedRecord, isApplicableSwap, compareSwapOrder, swapLegsOnDate, placeOnSlotRows,
+    indexRowsBySlot, slotRowsOf,
+} from './slotOccupancy.js';
 
 const norm = (v) => (v == null ? '' : String(v).trim());
 
@@ -32,13 +35,54 @@ export function findScheduleImpact({ scheduleData = [], teachers = [], requests 
     const established = (records || []).filter(isEstablishedRecord);
 
     const itemKey = (r) => r.recordId || r.reqId || r.id;
+
+    // 「排除自己這一筆後套用其他已成立的調課」逐筆重算整張課表太貴；改成：
+    //   1. 課表依 星期→節次→班級 建索引（一次）
+    //   2. 已成立的調課依日期分組，每個日期把異動依格子分組並照套用順序排好（該日第一次用到時才建）
+    // 查某一格時，只拿該格的課表列與該日落在該格的異動，略過被排除的紀錄後重演。
+    // 各格子互相獨立（一筆異動只會改動自己那一格），所以結果與整張課表重算相同。
+    let scheduleIndex = null;
+    let swapsByDate = null;
+    const dayCache = new Map();
+    const swapsOnDay = (date) => {
+        if (!swapsByDate) {
+            swapsByDate = new Map();
+            for (const r of established) {
+                if (!isApplicableSwap(r)) continue;
+                const push = (d) => { if (!Number.isNaN(d)) { const l = swapsByDate.get(d); if (l) l.push(r); else swapsByDate.set(d, [r]); } };
+                push(r.date);
+                if (r.swapDate !== r.date) push(r.swapDate);
+            }
+        }
+        let day = dayCache.get(date);
+        if (!day) {
+            day = new Map();
+            for (const r of (swapsByDate.get(date) || []).sort(compareSwapOrder)) {
+                for (const leg of swapLegsOnDate(r, date)) {
+                    const byPeriod = day.get(leg.weekday) || day.set(leg.weekday, new Map()).get(leg.weekday);
+                    const byClass = byPeriod.get(leg.period) || byPeriod.set(leg.period, new Map()).get(leg.period);
+                    const list = byClass.get(leg.className);
+                    const entry = { rec: r, leg };
+                    if (list) list.push(entry); else byClass.set(leg.className, [entry]);
+                }
+            }
+            dayCache.set(date, day);
+        }
+        return day;
+    };
     const slotTeacher = (item, date, weekday, period, className) => {
+        if (!scheduleIndex) scheduleIndex = indexRowsBySlot((scheduleData || []).filter(c => c != null));
         const ik = itemKey(item);
-        const others = established.filter(r => r !== item
-            && (!ik || itemKey(r) !== ik)
-            && (!item.reqId || r.fromRequestId !== item.reqId));
-        const eff = applySwapsToSchedule(scheduleData, others, date);
-        return eff.find(c => c.weekday === weekday && c.period === period && c.className === className) || null;
+        const rows = slotRowsOf(scheduleIndex, weekday, period, className);
+        const legs = swapsOnDay(date).get(weekday)?.get(period)?.get(className);
+        if (!legs) return rows.length ? rows[0] : null;
+        const eff = rows.map(c => ({ ...c }));
+        for (const { rec, leg } of legs) {
+            if (rec === item || (ik && itemKey(rec) === ik) || (item.reqId && rec.fromRequestId === item.reqId)) continue;
+            const added = placeOnSlotRows(eff, leg);
+            if (added) eff.push(added);
+        }
+        return eff.length ? eff[0] : null;
     };
 
     const analyze = (item) => {

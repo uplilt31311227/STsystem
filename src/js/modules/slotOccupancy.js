@@ -167,6 +167,78 @@ export function describeClassSlotConflict(hit) {
     return `${d.className || ''} ${hit.date} ${hit.period}已有${hit.role}紀錄${tag}，這一節的任課者已經異動`;
 }
 
+/** 可套用的調課：已成立、非自我調課、雙方姓名非空且不同。與日期無關的部分。 */
+export function isApplicableSwap(r) {
+    return isEstablishedRecord(r) && r.type === '調課' && !r.isSelfSwap
+        && norm(r.originalTeacher) && norm(r.swapTeacher) && !sameName(r.originalTeacher, r.swapTeacher);
+}
+
+/** 套用順序：依 createdAt（再依 id）；同值時保持輸入順序（Array.prototype.sort 為穩定排序）。 */
+export function compareSwapOrder(a, b) {
+    return String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+        || String(a.id ?? a.recordId ?? '').localeCompare(String(b.id ?? b.recordId ?? ''));
+}
+
+/**
+ * 一筆調課在指定日期要做的格子異動（時段 A 在該日者先、時段 B 在該日者後）。
+ * 星期、節次、班級任一為空的異動不會動到任何格子，直接略過。
+ * @returns {Array<{weekday, period, className, leaving, teacher, subject, domain}>}
+ */
+export function swapLegsOnDate(r, date) {
+    const legs = [];
+    const add = (weekday, period, className, leaving, teacher, subject, domain) => {
+        if (weekday && period && className) legs.push({ weekday, period, className, leaving, teacher, subject, domain });
+    };
+    if (r.date === date) add(r.weekday, r.period, r.className, r.originalTeacher, norm(r.swapTeacher), r.swapSubject, r.swapDomain);
+    if (r.swapDate === date) add(r.swapWeekday, r.swapPeriod, r.className, r.swapTeacher, norm(r.originalTeacher), r.subject, r.domain);
+    return legs;
+}
+
+/**
+ * 在「同班同節」的格子列表上套用一筆異動。
+ * leaving：離開這一格的教師。同班同節有多位教師（協同教學、隔週雙列）時只改 leaving 那一格；
+ * 找不到 leaving 時，僅在「同班同節只有一格」才沿用純班級時段判斷（課表姓名與紀錄不一致時的舊行為）。
+ * @returns {Object|null} 找不到可改的格子時回傳要新增的列（呼叫端負責加進課表與索引），否則 null
+ */
+export function placeOnSlotRows(slotRows, leg) {
+    const { weekday, period, className, leaving, teacher, subject, domain } = leg;
+    const hit = slotRows.find(c => sameName(c.teacher, leaving)) || (slotRows.length === 1 ? slotRows[0] : null);
+    if (hit) {
+        hit.teacher = teacher;
+        if (subject) { hit.subject = subject; hit.rawSubject = subject; hit.courseName = subject; }
+        if (domain) hit.domain = domain;
+        hit.__swapped = true;
+        return null;
+    }
+    return { weekday, period, className, teacher, subject: subject || '', rawSubject: subject || '',
+        courseName: subject || '', domain: domain || '', category: '領域學習', __swapped: true };
+}
+
+const EMPTY_ROWS = Object.freeze([]);
+
+/** 以 weekday → period → className 三層巢狀 Map 為課表列建索引（保持列的原順序）。NaN 不會 === 任何值，不入索引。 */
+export function indexRowsBySlot(rows) {
+    const index = new Map();
+    for (const c of rows) addToSlotIndex(index, c);
+    return index;
+}
+
+function addToSlotIndex(index, c) {
+    const { weekday: w, period: p, className: k } = c;
+    if (Number.isNaN(w) || Number.isNaN(p) || Number.isNaN(k)) return;
+    let byPeriod = index.get(w);
+    if (!byPeriod) index.set(w, byPeriod = new Map());
+    let byClass = byPeriod.get(p);
+    if (!byClass) byPeriod.set(p, byClass = new Map());
+    const list = byClass.get(k);
+    if (list) list.push(c); else byClass.set(k, [c]);
+}
+
+/** 取某個班級時段的列（與 c.weekday === w && c.period === p && c.className === k 全掃的結果同序）。 */
+export function slotRowsOf(index, w, p, k) {
+    return index.get(w)?.get(p)?.get(k) || EMPTY_ROWS;
+}
+
 /**
  * 套用已成立的調課，回傳「指定日期」的有效課表（不改動傳入的陣列與物件）。
  *   - 時段 A 在該日：該班該節的任課者改為 swapTeacher（科目 swapSubject）
@@ -184,31 +256,16 @@ export function applySwapsToSchedule(scheduleData, records, date) {
     const base = (scheduleData || []).map(c => ({ ...c }));
     if (!date) return base;
     const swaps = (records || [])
-        .filter(r => isEstablishedRecord(r) && r.type === '調課' && !r.isSelfSwap
-            && norm(r.originalTeacher) && norm(r.swapTeacher) && !sameName(r.originalTeacher, r.swapTeacher)
-            && (r.date === date || r.swapDate === date))
-        .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
-            || String(a.id ?? a.recordId ?? '').localeCompare(String(b.id ?? b.recordId ?? '')));
+        .filter(r => isApplicableSwap(r) && (r.date === date || r.swapDate === date))
+        .sort(compareSwapOrder);
+    if (swaps.length === 0) return base;
 
-    // leaving：離開這一格的教師。同班同節有多位教師（協同教學、隔週雙列）時只改 leaving 那一格；
-    // 找不到 leaving 時，僅在「同班同節只有一格」才沿用純班級時段判斷（課表姓名與紀錄不一致時的舊行為）。
-    const place = (weekday, period, className, leaving, teacher, subject, domain) => {
-        if (!weekday || !period || !className) return;
-        const slotRows = base.filter(c => c.weekday === weekday && c.period === period && c.className === className);
-        const hit = slotRows.find(c => sameName(c.teacher, leaving)) || (slotRows.length === 1 ? slotRows[0] : null);
-        if (hit) {
-            hit.teacher = teacher;
-            if (subject) { hit.subject = subject; hit.rawSubject = subject; hit.courseName = subject; }
-            if (domain) hit.domain = domain;
-            hit.__swapped = true;
-        } else {
-            base.push({ weekday, period, className, teacher, subject: subject || '', rawSubject: subject || '',
-                courseName: subject || '', domain: domain || '', category: '領域學習', __swapped: true });
-        }
-    };
+    const index = indexRowsBySlot(base);
     for (const r of swaps) {
-        if (r.date === date) place(r.weekday, r.period, r.className, r.originalTeacher, norm(r.swapTeacher), r.swapSubject, r.swapDomain);
-        if (r.swapDate === date) place(r.swapWeekday, r.swapPeriod, r.className, r.swapTeacher, norm(r.originalTeacher), r.subject, r.domain);
+        for (const leg of swapLegsOnDate(r, date)) {
+            const added = placeOnSlotRows(slotRowsOf(index, leg.weekday, leg.period, leg.className), leg);
+            if (added) { base.push(added); addToSlotIndex(index, added); }
+        }
     }
     return base;
 }

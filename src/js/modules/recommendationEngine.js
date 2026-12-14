@@ -20,6 +20,19 @@ import { applySwapsToSchedule } from './slotOccupancy.js';
 import { normalizeTeacherName } from './teacherName.js';
 
 /**
+ * 推薦引擎的診斷日誌開關（預設關閉，避免每次推薦都往主控台印出整份名單）。
+ * 開啟方式：globalThis.__ST_DEBUG = true，或在瀏覽器 localStorage 設 stsystem.debug.recommend = '1'。
+ */
+export function isRecommendDebugEnabled() {
+    if (globalThis.__ST_DEBUG === true) return true;
+    try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem('stsystem.debug.recommend') === '1';
+    } catch {
+        return false;
+    }
+}
+
+/**
  * 衝堂訊息用的「在途」標示：V2 把待同意／待核准的申請轉成佔用紀錄（帶 __pendingLabel）後，
  * 與已成立紀錄一起丟進衝堂判斷；訊息組裝時用本函式補上「（待核准中）」或「（待同意中）」。
  * 已成立紀錄沒有 __pendingLabel，回傳空字串，V1 行為不變。
@@ -214,28 +227,30 @@ export class RecommendationEngine {
         // 被調進來的節次算有課）。只影響「有課」判斷；導師、同科目等評分仍以呼叫端傳入的課表為準。
         scheduleData = applySwapsToSchedule(scheduleData || [], substituteRecords, date);
 
-        console.log('===== 智慧推薦引擎開始運算 =====');
-        console.log('目標課程:', { weekday, period, className, domain, originalTeacher });
+        const debug = isRecommendDebugEnabled();
+        if (debug) {
+            console.log('===== 智慧推薦引擎開始運算 =====');
+            console.log('目標課程:', { weekday, period, className, domain, originalTeacher });
+        }
 
         // 步驟 1+2：篩選出空堂教師。衝堂（該節有課、當日該節已被指派代/調課）一律走共用的
         // findTeacherConflict；另排除原任課教師
         const original = this.normalizeName(originalTeacher);
+        // 對每位候選人逐一呼叫 findTeacherConflict／findSwapInConflict 會每人各掃一次整張課表與全部紀錄；
+        // 這裡改為進場時各掃一次、建出「該節已被占用的教師姓名集合」，判斷結果與逐人呼叫相同。
+        const busy = this.buildBusyNames({ weekday, period, date, scheduleData, records: substituteRecords });
         const freeTeachers = this.getCandidateTeachers(teachers, scheduleData).filter(teacher => {
             const name = this.normalizeName(teacher.name);
-            // 另加 findSwapInConflict：被別筆調課「移入」該節去上別班的教師，findTeacherConflict 看不到
-            return name && name !== original && !findTeacherConflict({
-                teacherName: name, date, weekday, period, scheduleData, records: substituteRecords
-            }) && !findSwapInConflict({
-                teacherName: name, date, period, records: substituteRecords
-            });
+            return name && name !== original && !busy.has(name);
         });
-        console.log('空堂教師:', freeTeachers.map(t => t.name));
+        if (debug) console.log('空堂教師:', freeTeachers.map(t => t.name));
 
         // 步驟 3：計算每位空堂教師的推薦分數
         const teachingIndex = this.buildTeachingIndex(scheduleData);
         const monthCounts = monthRecords ? this.countMonthlySubstitutes(monthRecords, date) : null;
         // 當日請假：候選人當天任一節是原任課教師（被代課／調課）。優先用月紀錄，否則用傳入的當日紀錄
         const leaveToday = this.collectLeavePeriods(monthRecords || substituteRecords, date);
+        let coursesByName = null;
         const scoredTeachers = freeTeachers.map(teacher => {
             const score = this.calculateScore(teacher, targetCourse, teachingIndex);
             const rec = {
@@ -252,7 +267,8 @@ export class RecommendationEngine {
                 rec.tags = [...rec.tags, 'onLeaveToday'];
                 rec.reasonText += (rec.reasonText ? '、' : '') + `⚠ 當日另有請假紀錄（${leavePeriods.join('、')}）`;
                 // 全天請假（使用者決定 f）：當天自己有課的每一節都已請假 → 不排除，但降到最後一層
-                if (this.isFullDayLeave(scheduleData, teacher.name, weekday, leavePeriods)) {
+                if (this.isFullDayLeave(scheduleData, teacher.name, weekday, leavePeriods,
+                    coursesByName || (coursesByName = this.groupCoursesByName(scheduleData)))) {
                     rec.onLeaveFullDay = true;
                     rec.tags = [...rec.tags, 'onLeaveFullDay'];
                     rec.reasonText += '、⚠ 全天請假（已排至最後）';
@@ -277,12 +293,43 @@ export class RecommendationEngine {
             ((a.monthlyCount || 0) - (b.monthlyCount || 0)) ||
             String(a.teacher.name).localeCompare(String(b.teacher.name), 'zh-Hant'));
 
-        console.log('推薦結果:', scoredTeachers.map(r =>
-            `${r.teacher.name}: ${r.score}分 (${r.reasonText})`
-        ));
-        console.log('===== 推薦引擎運算完成 =====');
+        if (debug) {
+            console.log('推薦結果:', scoredTeachers.map(r =>
+                `${r.teacher.name}: ${r.score}分 (${r.reasonText})`
+            ));
+            console.log('===== 推薦引擎運算完成 =====');
+        }
 
         return scoredTeachers;
+    }
+
+    /**
+     * 指定日期／節次「已無法再被指派代課」的教師姓名集合（正規化後）。
+     * 等同對每位教師各呼叫一次 findTeacherConflict（有課、當日該節已代課／調課）加 findSwapInConflict
+     * （被別筆調課移入該節）後有命中者；只是改成整張課表與紀錄各掃一次。
+     * 與 findTeacherConflict 一樣，period 為空時沒有任何人算衝堂，weekday 為空時略過有課檢查。
+     *
+     * @returns {Set<string>}
+     */
+    buildBusyNames({ weekday, period, date, scheduleData, records }) {
+        const busy = new Set();
+        if (!period) return busy;
+        const add = (v) => { if (v != null) busy.add(this.normalizeName(v)); };
+        if (weekday) {
+            for (const c of scheduleData || []) {
+                if (c.weekday === weekday && c.period === period) add(c.teacher);
+            }
+        }
+        if (date) {
+            for (const r of records || []) {
+                if (r.date === date && r.period === period) { add(r.substituteTeacher); add(r.swapTeacher); }
+                if (r && r.type === '調課' && r.swapDate === date && r.swapPeriod === period && r.originalTeacher != null) {
+                    const from = this.normalizeName(r.originalTeacher);
+                    if (this.normalizeName(r.swapTeacher) !== from) busy.add(from);
+                }
+            }
+        }
+        return busy;
     }
 
     /**
@@ -382,6 +429,17 @@ export class RecommendationEngine {
         return map;
     }
 
+    /** 課表列依任課教師（正規化姓名）分組，供 isFullDayLeave 批次判斷用。 */
+    groupCoursesByName(scheduleData) {
+        const map = new Map();
+        for (const c of scheduleData || []) {
+            const name = this.normalizeName(c.teacher);
+            const list = map.get(name);
+            if (list) list.push(c); else map.set(name, [c]);
+        }
+        return map;
+    }
+
     /**
      * 全天請假判定：教師當天（weekday）在課表上至少有 2 節課，且每一節都有自己的請假紀錄。
      * 只有 1 節課而請那 1 節，只是單節請假、不是「整天不在」，不算；沒課者無節次可比對，也不算；
@@ -391,12 +449,15 @@ export class RecommendationEngine {
      * @param {string} teacherName
      * @param {string} weekday - 星期（與課表同格式）
      * @param {string[]} leavePeriods - collectLeavePeriods 的結果（該教師當日請假節次）
+     * @param {Map<string, Array>} [coursesByName] - 教師姓名（正規化）→ 該教師的課表列；
+     *        呼叫端要連續判斷多位教師時先建好傳入，省去每人各掃一次整張課表。結果與不傳相同。
      * @returns {boolean}
      */
-    isFullDayLeave(scheduleData, teacherName, weekday, leavePeriods) {
+    isFullDayLeave(scheduleData, teacherName, weekday, leavePeriods, coursesByName = null) {
         const name = this.normalizeName(teacherName);
         const taught = new Set();
-        (scheduleData || []).forEach(c => {
+        const courses = coursesByName ? (coursesByName.get(name) || []) : (scheduleData || []);
+        courses.forEach(c => {
             if (c.weekday === weekday && c.period && this.normalizeName(c.teacher) === name) taught.add(c.period);
         });
         if (taught.size < 2) return false;
@@ -541,7 +602,7 @@ export class RecommendationEngine {
      * @returns {string}
      */
     normalizeName(name) {
-        return normalizeTeacherName(name);
+        return normalizeNameCached(name);
     }
 
     /**
@@ -639,37 +700,59 @@ export class RecommendationEngine {
      * @returns {string} 標準化後的班級名稱
      */
     normalizeClassName(className) {
-        if (!className) return '';
-
-        // 移除空白並標準化格式
-        let normalized = String(className).replace(/\s+/g, '');
-
-        // 處理常見格式變化：701 -> 7年1班, 七年一班 -> 7年1班
-        const numberMatch = normalized.match(/^(\d)(\d{2})$/);
-        if (numberMatch) {
-            // 格式如 701
-            return `${numberMatch[1]}年${parseInt(numberMatch[2])}班`;
-        }
-
-        // 「X年Y班」：X、Y 各自以整體解析（阿拉伯或中文數字，含十、十一～十九、二十～），
-        // 不可逐字替換（否則「十二」會變成「102」）
-        const m = normalized.match(/^([一二三四五六七八九十\d]+)年([一二三四五六七八九十\d]+)班$/);
-        if (m) {
-            const g = parseChineseInt(m[1]);
-            const c = parseChineseInt(m[2]);
-            if (g !== null && c !== null) return `${g}年${c}班`;
-        }
-
-        // 其他寫法（例如「七年級」）：維持逐字替換
-        const chineseNumbers = {
-            '一': '1', '二': '2', '三': '3', '四': '4', '五': '5',
-            '六': '6', '七': '7', '八': '8', '九': '9', '十': '10'
-        };
-
-        for (const [cn, num] of Object.entries(chineseNumbers)) {
-            normalized = normalized.replace(new RegExp(cn, 'g'), num);
-        }
-
-        return normalized;
+        return normalizeClassNameCached(className);
     }
 }
+
+/** 純字串函式的記憶化：推薦時同一批課表、紀錄會重複正規化相同的姓名與班級，字典滿了就整個清掉。 */
+function memoizeString(fn, limit = 4096) {
+    const cache = new Map();
+    return (v) => {
+        if (typeof v !== 'string') return fn(v);
+        let r = cache.get(v);
+        if (r === undefined) {
+            if (cache.size >= limit) cache.clear();
+            r = fn(v);
+            cache.set(v, r);
+        }
+        return r;
+    };
+}
+
+const normalizeNameCached = memoizeString(normalizeTeacherName);
+
+const normalizeClassNameCached = memoizeString((className) => {
+    if (!className) return '';
+
+    // 移除空白並標準化格式
+    let normalized = String(className).replace(/\s+/g, '');
+
+    // 處理常見格式變化：701 -> 7年1班, 七年一班 -> 7年1班
+    const numberMatch = normalized.match(/^(\d)(\d{2})$/);
+    if (numberMatch) {
+        // 格式如 701
+        return `${numberMatch[1]}年${parseInt(numberMatch[2])}班`;
+    }
+
+    // 「X年Y班」：X、Y 各自以整體解析（阿拉伯或中文數字，含十、十一～十九、二十～），
+    // 不可逐字替換（否則「十二」會變成「102」）
+    const m = normalized.match(/^([一二三四五六七八九十\d]+)年([一二三四五六七八九十\d]+)班$/);
+    if (m) {
+        const g = parseChineseInt(m[1]);
+        const c = parseChineseInt(m[2]);
+        if (g !== null && c !== null) return `${g}年${c}班`;
+    }
+
+    // 其他寫法（例如「七年級」）：維持逐字替換
+    const chineseNumbers = {
+        '一': '1', '二': '2', '三': '3', '四': '4', '五': '5',
+        '六': '6', '七': '7', '八': '8', '九': '9', '十': '10'
+    };
+
+    for (const [cn, num] of Object.entries(chineseNumbers)) {
+        normalized = normalized.replace(new RegExp(cn, 'g'), num);
+    }
+
+    return normalized;
+});
+
