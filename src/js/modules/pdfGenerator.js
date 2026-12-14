@@ -17,32 +17,33 @@
 import { escapeHtml, escapeDeep, safeFileName } from './htmlEscape.js';
 // 純日期（YYYY-MM-DD）一律以本地午夜解析；new Date('YYYY-MM-DD') 是 UTC 午夜，與本地取值混用會在非 UTC+8 時區差一天
 import { parseLocalDate } from './localDate.js';
+import { ensurePdfLibs } from './lazyVendor.js';
 
 /**
  * 會以 innerHTML 組版面的公開產生函式。進入時把參數整份跳脫一次，內部各 HTML builder
  * 直接插值即安全，不必逐一套用（插值點逾 60 處，逐點處理容易漏）。資料兩側（紀錄與課表）
- * 以同一規則轉換，比對結果不變。巢狀呼叫（例如 generateSwapFinalForms 內呼叫
- * generateSubstituteForm）以深度計數避免重複跳脫。
+ * 以同一規則轉換，比對結果不變。參數在載入函式庫之前同步複製並跳脫；
+ * 類別內部互相委派時走未包裝的原始方法（已跳脫的資料不再處理一次）。
  */
 const HTML_ENTRY_POINTS = [
     'generateSubstituteForm', 'generateMultiCourseForm', 'generateWeeklySummaryForm',
     'generateSwapFinalForms', 'generateSwapBatchForm', 'generateSwapChainForm',
 ];
 
+// 未包裝的原始入口，僅供類別內部委派使用（不匯出）
+const RAW_ENTRIES = Symbol('pdfRawEntries');
+
 export class PDFGenerator {
     constructor() {
-        this._escapeDepth = 0;
+        this[RAW_ENTRIES] = {};
         for (const name of HTML_ENTRY_POINTS) {
             const orig = this[name];
             if (typeof orig !== 'function') continue;
+            this[RAW_ENTRIES][name] = orig;
             this[name] = async (...args) => {
-                const outer = this._escapeDepth === 0;
-                this._escapeDepth++;
-                try {
-                    return await orig.apply(this, outer ? args.map(escapeDeep) : args);
-                } finally {
-                    this._escapeDepth--;
-                }
+                const escapedArgs = args.map(escapeDeep);
+                await ensurePdfLibs();
+                return await orig.apply(this, escapedArgs);
             };
         }
 
@@ -1906,9 +1907,9 @@ export class PDFGenerator {
         }
         for (const group of groups) {
             if (group.type === 'pair') {
-                await this.generateSubstituteForm(this.buildPairRecordFromMoves(group.moves, records), scheduleData, teachers);
+                await this[RAW_ENTRIES].generateSubstituteForm.call(this, this.buildPairRecordFromMoves(group.moves, records), scheduleData, teachers);
             } else {
-                await this.generateSwapChainForm(group);
+                await this[RAW_ENTRIES].generateSwapChainForm.call(this, group);
             }
         }
         // 回傳實際產出的對調組數；0 代表淨結果無變動或 onlyRecord 不屬於任何組，呼叫端據此提示

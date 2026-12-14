@@ -51,6 +51,7 @@ import {
 import { buildPreImportBackup } from './modules/scheduleImportHistory.js';
 import { renderBackupAdmin, exportCloudBackup, exportBackupBeforeClear } from './modules/v2/backupController.js';
 import { v2MirrorKey } from './modules/localDataCleanup.js';
+import { ensurePapa } from './modules/lazyVendor.js';
 import { RECORD_SORT_MODES, DEFAULT_RECORD_SORT, isValidRecordSort, sortRecordsForView } from './modules/v2/recordSort.js';
 
 /* ===== 樣式注入 ===== */
@@ -1880,7 +1881,8 @@ function downloadLegacyBackupJson(backup) {
 }
 
 /** 用 PapaParse 解析教師名單 CSV 檔案為 header:true 物件陣列（欄位定義見 docs/V2_ROSTER_CSV.md）。 */
-function parseRosterCsvFile(file) {
+async function parseRosterCsvFile(file) {
+    await ensurePapa();
     return new Promise((resolve, reject) => {
         Papa.parse(file, {
             header: true,

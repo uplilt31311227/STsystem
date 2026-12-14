@@ -12,6 +12,8 @@
  * - 若「語言別/校訂課程名稱」為空，則使用「科目」欄位值
  */
 
+import { ensurePapa, ensureXlsx } from './lazyVendor.js';
+
 /** 課表匯入檔案大小上限（位元組）。人力資源網課表通常 < 1MB；超大檔可能是惡意構造或誤選，拒絕以免卡死分頁。 */
 export const MAX_SCHEDULE_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -102,7 +104,8 @@ export class ScheduleParser {
      * @param {File} file - CSV 檔案
      * @returns {Promise<Array>} 原始資料陣列
      */
-    parseCSV(file) {
+    async parseCSV(file) {
+        await ensurePapa();
         return new Promise((resolve, reject) => {
             Papa.parse(file, {
                 header: true,
@@ -144,7 +147,8 @@ export class ScheduleParser {
      * @param {File} file - Excel 檔案
      * @returns {Promise<Array>} 原始資料陣列
      */
-    parseExcel(file) {
+    async parseExcel(file) {
+        await ensureXlsx();
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
 

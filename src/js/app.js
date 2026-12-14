@@ -39,6 +39,7 @@ import { prepareSettlementInputs, settlementMissingMessage, mergeBaseMapEdits } 
 import { getCurrentSemesterId } from './modules/v2/semesterState.js';
 import { parseBaseMapText, formatBaseMapText } from './modules/settlementCalculator.js';
 import { filterSameBatch } from './modules/v2/batchGuard.js';
+import { ensureXlsx } from './modules/lazyVendor.js';
 import { recordGroupInfo, renderRecordDetail } from './modules/v2/htmlRows.js';
 
 // 匯入 Firebase 相關模組
@@ -4719,6 +4720,8 @@ ${lines.join(NL)}${more}
             const settlementData = this.settlementCalculator.calculate(
                 year, month, opts.segments[0].schedule, records, opts.segments[0].teachers, opts);
 
+            // exportToExcel 是同步函式，先確保 SheetJS 已載入
+            await ensureXlsx();
             // records 同時傳入，供「明細」分頁使用（內部以同一個 filterMonthlyRecords 篩月）
             this.settlementCalculator.exportToExcel(settlementData, year, month, records);
         } catch (err) {
