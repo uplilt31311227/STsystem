@@ -159,6 +159,9 @@ export async function run(browser) {
         await suite.case('月結算 Excel 明細含字號與事由（V2 從私有明細併回）', async () => {
             const rows = await page.evaluate(async () => {
                 const app = window.app;
+                // XLSX 不再於首屏載入；buildWorkbook 是同步函式，先確保函式庫就緒
+                const { ensureXlsx } = await import('./src/js/modules/lazyVendor.js');
+                await ensureXlsx();
                 const { records, opts } = await app.prepareSettlement('115', '11');
                 const data = app.settlementCalculator.calculate('115', '11', opts.segments[0].schedule, records, opts.segments[0].teachers, opts);
                 const wb = app.settlementCalculator.buildWorkbook(data, '115', '11', records);

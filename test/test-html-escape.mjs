@@ -606,8 +606,24 @@ check('(c) schoolApplicationService 映射 uid = doc id（原始碼）', !/\{ ui
     check('(h) index.html 沒有 inline <script>（全部帶 src）', scripts.every(a => /\bsrc="/.test(a)));
     check('(h) index.html 沒有 inline 事件處理屬性', !/\son[a-z]+\s*=\s*["']/i.test(html));
     const cdn = [...html.matchAll(/<script\b([^>]*\bsrc="(https:\/\/[^"]+)"[^>]*)>/g)];
-    check('(h) 所有 CDN <script> 都有 integrity 與 crossorigin="anonymous"，且版本固定', cdn.length === 5 && cdn.every(m => /integrity="sha384-[A-Za-z0-9+/=]+"/.test(m[1]) && /crossorigin="anonymous"/.test(m[1]) && /\d+\.\d+\.\d+/.test(m[2])), String(cdn.length));
-    check('(h) SheetJS 使用官方 cdn.sheetjs.com 0.20.3', /cdn\.sheetjs\.com\/xlsx-0\.20\.3\//.test(html) && !/xlsx\/0\.18/.test(html) && /https:\/\/cdn\.sheetjs\.com/.test(dir('script-src')));
+    check('(h) index.html 沒有外部 CDN <script>', cdn.length === 0, String(cdn.length));
+    const vendorSrc = read('src/js/modules/lazyVendor.js');
+    const vendorUrls = [...vendorSrc.matchAll(/url:\s*'(https:\/\/[^']+)'/g)].map(m => m[1]);
+    const vendorSri = [...vendorSrc.matchAll(/integrity:\s*'(sha384-[A-Za-z0-9+/=]+)'/g)];
+    check('(h) lazyVendor.js 的 4 組 CDN 都有 sha384 integrity、版本固定，且載入時帶 crossorigin="anonymous"',
+        vendorUrls.length === 4 && vendorSri.length === 4 && vendorUrls.every(u => /\d+\.\d+\.\d+/.test(u)) && /script\.crossOrigin = 'anonymous'/.test(vendorSrc), `${vendorUrls.length}/${vendorSri.length}`);
+    // 逐筆條目一對一配對（網址與 SRI 在同一條目），並確認載入時實際把 src、integrity、crossOrigin 寫到 <script>
+    const vendorEntries = [...vendorSrc.matchAll(/url:\s*'(https:\/\/[^']+)',\s*integrity:\s*'(sha384-[A-Za-z0-9+/=]+)'/g)].map(m => `${m[1]} ${m[2]}`);
+    const vendorExpected = [
+        'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs',
+        'https://cdnjs.cloudflare.com/ajax/libs/jspdf/3.0.3/jspdf.umd.min.js sha384-GwHhSt8QjC7J+v0zZ0Flfho/T76YHEcCL9w4rvjTIUHauh6gWJeBSIi3vWXxNhtA',
+        'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT',
+        'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H',
+    ];
+    check('(h) lazyVendor.js 的 4 組網址與 SHA-384 逐筆配對正確，且載入時寫入 src、integrity、crossOrigin',
+        vendorEntries.length === 4 && vendorExpected.every(e => vendorEntries.includes(e)) &&
+        /script\.src = vendor\.url;/.test(vendorSrc) && /script\.integrity = vendor\.integrity;/.test(vendorSrc) && /script\.crossOrigin = 'anonymous'/.test(vendorSrc), String(vendorEntries.length));
+    check('(h) SheetJS 使用官方 cdn.sheetjs.com 0.20.3', /cdn\.sheetjs\.com\/xlsx-0\.20\.3\//.test(vendorSrc) && !/xlsx\/0\.18/.test(vendorSrc) && !/xlsx\/0\.18/.test(html) && /https:\/\/cdn\.sheetjs\.com/.test(dir('script-src')));
     const pkg = JSON.parse(read('package.json').replace(/^﻿/, ''));
     check('(h) package.json 的 xlsx 指向官方 0.20.3 tarball', /cdn\.sheetjs\.com\/xlsx-0\.20\.3\/xlsx-0\.20\.3\.tgz/.test(pkg.devDependencies.xlsx), pkg.devDependencies.xlsx);
     const parser = read('src/js/modules/scheduleParser.js');

@@ -58,7 +58,6 @@
 - [PapaParse](https://www.papaparse.com/) - CSV 解析
 - [SheetJS (xlsx)](https://sheetjs.com/) - Excel 讀取
 - [jsPDF](https://github.com/parallax/jsPDF) - PDF 生成
-- [jsPDF-AutoTable](https://github.com/simonbengtsson/jsPDF-AutoTable) - PDF 表格
 
 ## 快速開始
 

@@ -29,15 +29,28 @@ const rich = read('src/js/modules/richDialog.js');
 const a11y = read('src/js/modules/modalA11y.js');
 const featuresCss = read('src/css/features.css');
 
-/* ---- (8) CDN defer ---- */
+/* ---- (8) CDN 改為按需載入 ---- */
 {
+    const vendor = read('src/js/modules/lazyVendor.js');
     const cdn = [...html.matchAll(/<script\b[^>]*src="https:\/\/[^"]+"[^>]*>/g)].map(m => m[0]);
-    check('(8) 有 5 支 CDN 腳本', cdn.length === 5, String(cdn.length));
-    check('(8) 每支 CDN 腳本都有 defer', cdn.every(t => /\sdefer(\s|>)/.test(t)), cdn.filter(t => !/\sdefer(\s|>)/.test(t)).join('\n'));
-    check('(8) 每支 CDN 腳本仍有 integrity 與 crossorigin（SRI 不受影響）', cdn.every(t => /integrity="sha384-/.test(t) && /crossorigin="anonymous"/.test(t)));
-    const lastCdn = html.lastIndexOf(cdn[cdn.length - 1]);
-    const firstModule = html.indexOf('<script type="module"');
-    check('(8) CDN 腳本排在 module 腳本之前（執行順序）', lastCdn > 0 && firstModule > lastCdn);
+    check('(8) index.html 沒有外部 CDN 腳本', cdn.length === 0, String(cdn.length));
+    const urls = [...vendor.matchAll(/url:\s*'(https:\/\/[^']+)'/g)].map(m => m[1]);
+    const integrities = [...vendor.matchAll(/integrity:\s*'(sha384-[A-Za-z0-9+/=]+)'/g)].map(m => m[1]);
+    check('(8) lazyVendor.js 定義恰 4 組 CDN 網址，皆含固定版本', urls.length === 4 && urls.every(u => /\d+\.\d+\.\d+/.test(u)), String(urls.length));
+    const pairs = [
+        ['https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js', 'sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs'],
+        ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/3.0.3/jspdf.umd.min.js', 'sha384-GwHhSt8QjC7J+v0zZ0Flfho/T76YHEcCL9w4rvjTIUHauh6gWJeBSIi3vWXxNhtA'],
+        ['https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'],
+        ['https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', 'sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H'],
+    ];
+    // 逐筆條目一對一配對：網址與 SRI 必須在同一個條目內（各自收集成陣列時看不出兩庫 SRI 對調）
+    const entries = [...vendor.matchAll(/url:\s*'(https:\/\/[^']+)',\s*integrity:\s*'(sha384-[A-Za-z0-9+/=]+)'/g)].map(m => [m[1], m[2]]);
+    check('(8) lazyVendor.js 的 4 組網址與 SHA-384 逐筆一對一配對，與原標籤逐字一致',
+        integrities.length === 4 && entries.length === 4 && pairs.every(([u, h]) => entries.some(([eu, eh]) => eu === u && eh === h)), `${entries.length}/${integrities.length}`);
+    check('(8) lazyVendor.js 載入腳本時實際寫入 src、integrity 與 crossorigin="anonymous"',
+        /script\.src = vendor\.url;/.test(vendor) && /script\.integrity = vendor\.integrity;/.test(vendor) && /script\.crossOrigin = 'anonymous'/.test(vendor));
+    check('(8) ensurePdfLibs 並行載入 jsPDF 與 html2canvas，且不再有 autotable', /Promise\.all\(\[load\('jspdf'\), load\('html2canvas'\)\]\)/.test(vendor) && !/autotable/i.test(vendor));
+    check('(8) index.html 沒有依賴 CDN 的腳本標籤順序（只剩 module 腳本）', !/<script\b[^>]*\sdefer(\s|>)/.test(html));
     const csp = /Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1] || '';
     check('(8) CSP script-src 仍允許 cdnjs 與 sheetjs', /script-src[^;]*cdnjs\.cloudflare\.com/.test(csp) && /script-src[^;]*cdn\.sheetjs\.com/.test(csp));
     // 沒有行內腳本會在解析當下使用 CDN 全域變數

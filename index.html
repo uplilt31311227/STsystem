@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <!-- 內容安全政策（CSP）。meta 版不支援 frame-ancestors／report-uri，故不寫。
          script-src 不含 'unsafe-inline'／'unsafe-eval'；style-src 保留 'unsafe-inline'（大量 inline style 屬性）。
-         各來源用途：cdnjs＝PapaParse／jsPDF／AutoTable／html2canvas；cdn.sheetjs.com＝SheetJS（官方修補版）；
+         各來源用途：cdnjs＝PapaParse／jsPDF／html2canvas；cdn.sheetjs.com＝SheetJS（官方修補版）；
          www.gstatic.com＝Firebase SDK 動態 import 與 reCAPTCHA；www.google.com／apis.google.com＝reCAPTCHA v3（App Check）
          與 Auth 彈窗登入載入的 gapi；connect-src＝Firestore／Auth／App Check／Google Calendar API；
          frame-src＝Auth 登入 iframe；127.0.0.1:9099/8080＝本機 emulator（僅 localhost?emu=1 使用）。 -->
@@ -17,19 +17,8 @@
     <!-- Favicon - 使用 SVG 作為網站圖標 -->
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📅</text></svg>">
 
-    <!-- CDN 引入。P8：全部加 defer（不阻擋首屏渲染）。defer 的classic 腳本會依序在文件解析完成後、DOMContentLoaded 之前執行，
-         且早於下方的 type=module 腳本（module 本身也是延後執行、依出現順序排在後面），所以 app.js／v2-app.js 載入時這些全域變數都已就緒。
-         integrity／crossorigin 與 CSP 不受 defer 影響。 -->
-    <!-- PapaParse - CSV 解析 -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js" integrity="sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs" crossorigin="anonymous" defer></script>
-    <!-- jsPDF - PDF 生成 -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/3.0.3/jspdf.umd.min.js" integrity="sha384-GwHhSt8QjC7J+v0zZ0Flfho/T76YHEcCL9w4rvjTIUHauh6gWJeBSIi3vWXxNhtA" crossorigin="anonymous" defer></script>
-    <!-- jsPDF AutoTable - PDF 表格 -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js" integrity="sha384-b8MpgG2ZzWN6OPAtiB1JiBmDr9MpTt3NKK6KQf61hC/L7X4wJrvoTeVmMFPgp3nL" crossorigin="anonymous" defer></script>
-    <!-- SheetJS (xlsx) 0.20.3 - Excel 讀取（官方修補版，cdnjs 的 0.18.5 有 CVE-2023-30533／CVE-2024-22363 且已停止更新） -->
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous" defer></script>
-    <!-- html2canvas - HTML 轉圖片（用於 PDF 中文支援） -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous" defer></script>
+    <!-- 第三方函式庫（PapaParse／jsPDF／SheetJS／html2canvas）改由 src/js/modules/lazyVendor.js 在需要時才載入，首屏不再下載；
+         網址、版本與 SRI 皆定義在該檔，CSP 允許的來源不變。 -->
 
     <link rel="stylesheet" href="src/css/tokens.css?v=2.8.5">
     <link rel="stylesheet" href="src/css/base.css?v=2.8.5">
