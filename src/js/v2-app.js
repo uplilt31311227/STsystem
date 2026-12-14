@@ -1078,6 +1078,8 @@ async function renderPendingTab() {
                 ]);
                 if (pdfResult === 'single' || pdfResult === 'batch') {
                     window.app?.showToast?.('已核准並產生 PDF', 'success', 3500);
+                } else if (pdfResult === 'failed') {
+                    window.app?.showToast?.('已核准，可至紀錄頁重印', 'warning', 5000);
                 }
             } catch (e) {
                 if (e.code === 'ALREADY_PROCESSED') {
@@ -5698,12 +5700,13 @@ function patchPdfGenerators() {
 
 /**
  * 同意方產生 PDF（供 approve 按鈕呼叫）。
+ * @returns {Promise<boolean>} PDF 是否成功產生（失敗原因已由此函式顯示提示）
  */
 async function generatePdfForRecord(record) {
     const app = window.app;
     if (!app?.pdfGenerator) {
         console.warn('[V2] pdfGenerator 不可用，略過 PDF 產生');
-        return;
+        return false;
     }
     // Phase 6：leaveType/leaveTypeName/reason 已搬到 private/detail 子文件，這裡拿到的
     // record（approveRequest 回傳值或 listSubstituteRecords 讀回的父文件）都已不含這三欄。
@@ -5721,9 +5724,11 @@ async function generatePdfForRecord(record) {
     const teachers     = app.dataManager?.getTeachers?.() || [];
     try {
         await app.pdfGenerator.generateSubstituteForm(enriched, scheduleData, teachers);
+        return true;
     } catch (e) {
         console.error('[V2] PDF 產生失敗：', e);
         app.showToast?.('PDF 產生失敗：' + friendlyErrorMessage(e, '請稍後再試；紀錄已儲存，可至紀錄查詢重印'), 'error', 4000);
+        return false;
     }
 }
 
@@ -5795,8 +5800,8 @@ async function finalizeBatchAfterClose(batchReq) {
 async function generateRecordPdf(record, { mode = 'reprint' } = {}) {
     const app = window.app;
     if (!record?.batchId || record.type !== '調課') {
-        await generatePdfForRecord(record);
-        return 'single';
+        const ok = await generatePdfForRecord(record);
+        return ok ? 'single' : 'failed';
     }
     if (!app?.pdfGenerator) return 'failed';
     try {

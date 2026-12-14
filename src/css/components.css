@@ -269,6 +269,8 @@ button.recommendation-item {
     z-index: var(--z-modal);
 }
 .modal.hidden { display: none; }
+/* 確認視窗可能疊在其他對話框之上（例如課程編輯窗內按刪除），層級需高於一般 modal */
+#confirm-modal { z-index: var(--z-confirm); }
 
 /* Modal 手機全螢幕化（Stage 4）：<640 佔滿整個視口（100dvh，含安全區域動態視口高度），
    ≥640 還原為原本的置中卡片（尺寸沿用現行桌機數值：500px/90%/80vh/r-md，零視覺變動）。

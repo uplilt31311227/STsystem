@@ -54,7 +54,7 @@
 
   /* z-index 層 */
   --z-sticky:100; --z-veil:200; --z-dropdown:300;
-  --z-modal:1000; --z-authgate:1100; --z-authmodal:1200; --z-toast:1300;
+  --z-modal:1000; --z-confirm:1050; --z-authgate:1100; --z-authmodal:1200; --z-toast:1300;
 }
 /* 斷點宣告（CSS 變數不能用在 media query，統一在此備查）：
    640px = 手機→平板（卡片轉表格、單日轉週課表）

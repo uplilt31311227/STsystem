@@ -9,6 +9,7 @@
  *   - 載入失敗、載入後無法使用、逾時：節點移除、快取清除、可重試，且沒有未處理的 rejection
  *   - 各入口先 await ensure*()（結構檢查）
  *   - 紀錄儲存後 PDF 產生失敗：流程重置並提示已儲存（單節、多節）
+ *   - V2 核准後 PDF 失敗：函式回報成功與否，提示不互相矛盾（成功、失敗、無產生器、批次不變）
  * 所有被改動的全域都在 finally 還原。
  */
 import fs from 'node:fs';
@@ -214,6 +215,163 @@ function ensureBefore(body, ensureName, useRe) {
     check('pdfGenerator 建構子的包裝層先 await ensurePdfLibs() 再呼叫原方法',
         ensureBefore(ctor, 'ensurePdfLibs', /orig\.apply\(/));
     check('pdfGenerator 包裝層在載入函式庫之前就已完成參數複製', /args\.map\(escapeDeep\)[\s\S]*await ensurePdfLibs\(\)/.test(ctor));
+}
+
+/* ---- 6. 紀錄已儲存後 PDF 產生失敗：重置流程並提示已儲存 ---- */
+{
+    const app = read('src/js/app.js');
+    const { friendlyErrorMessage } = await import(pathToFileURL(path.join(ROOT, 'src/js/modules/errorText.js')).href);
+    const method = (name) => {
+        const start = app.indexOf(`    async ${name}(`);
+        const end = app.indexOf('\n    /**', start);
+        return app.slice(start, end).replace(/^\s*async\s+/, 'async ');
+    };
+    const build = (name) => new Function('isSignedIn', 'friendlyErrorMessage', 'periodIndex', 'requiresDocNumber', 'document',
+        `return ({ ${method(name)} }).${name};`);
+    const fakeDoc = { getElementById: (id) => ({ value: id === 'leave-type' ? 'personal' : '事由' }) };
+
+    function makeCtx(pdfFn) {
+        const calls = { reset: 0, toasts: [], saved: 0, pdf: 0, added: 0 };
+        const ctx = {
+            calls,
+            selectedSubstitute: { teacher: { name: '代課師' } },
+            selectedCourses: [
+                { weekday: '週一', period: '第一節', className: '7年1班', subject: '數學', originalTeacher: '甲師' },
+                { weekday: '週一', period: '第二節', className: '7年1班', subject: '數學', originalTeacher: '甲師' },
+            ],
+            getDateWeekday: () => '週一',
+            getLeaveTypeName: () => '事假',
+            scrollToAndHighlight() {},
+            checkSwapRecordsDateConflicts: async () => null,
+            dataManager: {
+                checkSubstituteTeacherConflictAsync: async () => null,
+                checkSubstituteTeacherConflictsBatchAsync: async () => null,
+                addSubstituteRecord: async () => { calls.added++; return true; },
+            },
+            saveDataToStorage() { calls.saved++; },
+            generateSubstitutePDF: async () => { calls.pdf++; await pdfFn(); },
+            generateMultiCoursePDF: async () => { calls.pdf++; await pdfFn(); },
+            resetSubstituteFlow() { calls.reset++; },
+            showToast(msg, type, ms) { calls.toasts.push({ msg, type, ms }); },
+        };
+        return ctx;
+    }
+    const failure = () => { throw new Error('函式庫載入失敗：html2canvas'); };
+    const ok = async () => {};
+    const origError = console.error;
+    console.error = () => {};
+    try {
+        const single = build('saveAndProcessRecord')(() => false, friendlyErrorMessage, undefined, undefined, fakeDoc);
+        const multi = build('confirmMultiCourseSubstitute')(() => false, friendlyErrorMessage, (p) => ['第一節', '第二節'].indexOf(p), () => false, fakeDoc);
+        const rec = () => ({ id: 'r1', type: '代課', date: '2026-01-05', weekday: '週一', period: '第一節', className: '7年1班' });
+
+        for (const [label, call] of [
+            ['單節', (c) => single.call(c, rec())],
+            ['多節', (c) => multi.call(c, '2026-01-05', '代課')],
+        ]) {
+            const bad = makeCtx(failure);
+            await call(bad);
+            const t = bad.calls.toasts;
+            check(`[${label}] PDF 失敗：紀錄已寫入（${bad.calls.added} 筆）且 PDF 確實被呼叫`, bad.calls.added >= 1 && bad.calls.pdf === 1, `${bad.calls.added}/${bad.calls.pdf}`);
+            check(`[${label}] PDF 失敗：resetSubstituteFlow 恰呼叫 1 次`, bad.calls.reset === 1, String(bad.calls.reset));
+            check(`[${label}] PDF 失敗：恰 1 則 error 提示、10000ms`, t.length === 1 && t[0].type === 'error' && t[0].ms === 10000, JSON.stringify(t));
+            check(`[${label}] PDF 失敗：提示含「紀錄已儲存」與失敗原因，且不含「PDF 已生成」`,
+                /紀錄已儲存/.test(t[0]?.msg) && /函式庫載入失敗：html2canvas/.test(t[0]?.msg) && !/PDF 已生成/.test(t[0]?.msg), t[0]?.msg);
+
+            const good = makeCtx(ok);
+            await call(good);
+            const g = good.calls.toasts;
+            check(`[${label}] PDF 成功：重置 1 次、1 則 success 提示（4000ms，含「PDF 已生成」）`,
+                good.calls.reset === 1 && g.length === 1 && g[0].type === 'success' && g[0].ms === 4000 && /PDF 已生成/.test(g[0].msg), JSON.stringify(g));
+        }
+    } finally {
+        console.error = origError;
+    }
+}
+
+/* ---- 7. V2 核准後 PDF 失敗：函式回報成功與否，提示不互相矛盾 ---- */
+{
+    const v2 = read('src/js/v2-app.js');
+    const { friendlyErrorMessage } = await import(pathToFileURL(path.join(ROOT, 'src/js/modules/errorText.js')).href);
+    const { filterSameBatch } = await import(pathToFileURL(path.join(ROOT, 'src/js/modules/v2/batchGuard.js')).href);
+    const fnSrc = (header) => { const a = v2.indexOf(header); if (a < 0) throw new Error('找不到 ' + header); return v2.slice(a, v2.indexOf('\n}\n', a) + 3); };
+    const genSrc = fnSrc('async function generatePdfForRecord(') + '\n' + fnSrc('async function generateRecordPdf(');
+    const hs = v2.indexOf("host.querySelectorAll('.v2-final-approve-btn').forEach(btn =>");
+    const tail = '\n        })));';
+    const handlerSrc = v2.slice(hs, v2.indexOf(tail, hs) + tail.length);
+    check('核准按鈕處理段落與 PDF 兩個函式皆已抽出', hs > 0 && handlerSrc.includes('generateRecordPdf(saved') && genSrc.includes('generatePdfForRecord'), String(hs));
+
+    const names = ['window', 'dataSvc', 'friendlyErrorMessage', 'filterSameBatch', 'requestSvc', 'clearV2RecordCaches', 'renderPendingTab', 'renderRecordsTab',
+        'withBusyButton', 'notify', 'notifyError', 'roleSvc', 'host', '__override'];
+    const factory = new Function(...names, `
+        ${genSrc}
+        if (__override) generateRecordPdf = __override;
+        ${handlerSrc}
+        return { generatePdfForRecord, generateRecordPdf };`);
+
+    // pdfMode: 'ok' | 'reject' | 'none'（沒有 pdfGenerator）；override 可取代 generateRecordPdf（模擬批次結果）
+    function setup({ pdfMode = 'ok', override = null, record = { recordId: 'rec1', type: '代課' }, pendingListFails = false } = {}) {
+        const toasts = [], state = { pdf: 0, notified: 0 };
+        const app = {
+            showToast: (msg, type, ms) => toasts.push({ msg, type, ms }),
+            pdfGenerator: pdfMode === 'none' ? null : {
+                generateSubstituteForm: async () => { state.pdf++; if (pdfMode === 'reject') throw new Error('函式庫載入失敗：html2canvas'); },
+            },
+            dataManager: { getScheduleData: () => [], getTeachers: () => [] },
+        };
+        let click = null;
+        const btn = { dataset: { id: 'req1' }, disabled: false, addEventListener: (_t, fn) => { click = fn; } };
+        const host = { querySelectorAll: () => ({ forEach: (fn) => fn(btn) }) };
+        const dataSvc = {
+            getRecordDetail: async () => null,
+            listSubstituteRecordsByBatch: async () => [],
+            listOpenPendingRequestsByBatch: async () => { if (pendingListFails) throw new Error('read denied'); return []; },
+        };
+        const api = factory({ app }, dataSvc, friendlyErrorMessage, filterSameBatch, { approveRequest: async () => record }, () => {}, async () => {}, async () => {},
+            (_b, _k, fn) => fn(), () => { state.notified++; }, () => { state.notified++; }, {}, host, override);
+        return { api, toasts, state, click: () => click(), btn };
+    }
+    const has = (toasts, re, type) => toasts.some(t => re.test(t.msg) && (!type || t.type === type));
+    const origErr = console.error, origWarn = console.warn;
+    console.error = () => {}; console.warn = () => {};
+    try {
+        // (1) PDF 成功
+        let t = setup({ pdfMode: 'ok' });
+        check('PDF 成功：generatePdfForRecord 回 true、generateRecordPdf 回 single', await t.api.generatePdfForRecord({ recordId: 'r' }) === true && await t.api.generateRecordPdf({ recordId: 'r', type: '代課' }) === 'single' && t.state.pdf === 2, String(t.state.pdf));
+        t = setup({ pdfMode: 'ok' });
+        await t.click();
+        check('PDF 成功：核准後顯示「已核准並產生 PDF」(success)，沒有重印提示與錯誤', has(t.toasts, /^已核准並產生 PDF$/, 'success') && !has(t.toasts, /可至紀錄頁重印/) && !has(t.toasts, /失敗/) && t.state.pdf === 1, JSON.stringify(t.toasts));
+
+        // (2) PDF reject
+        t = setup({ pdfMode: 'reject' });
+        check('PDF 失敗：generatePdfForRecord 回 false、generateRecordPdf 回 failed', await t.api.generatePdfForRecord({ recordId: 'r' }) === false && await t.api.generateRecordPdf({ recordId: 'r', type: '代課' }) === 'failed' && t.state.pdf === 2, String(t.state.pdf));
+        t = setup({ pdfMode: 'reject' });
+        await t.click();
+        check('PDF 失敗：不顯示「已核准並產生 PDF」', !has(t.toasts, /已核准並產生 PDF/) && t.state.pdf === 1, JSON.stringify(t.toasts));
+        check('PDF 失敗：顯示失敗原因(error)與「已核准，可至紀錄頁重印」(warning, 5000ms)',
+            has(t.toasts, /PDF 產生失敗：.*函式庫載入失敗：html2canvas/, 'error') && t.toasts.some(x => x.msg === '已核准，可至紀錄頁重印' && x.type === 'warning' && x.ms === 5000), JSON.stringify(t.toasts));
+
+        // (3) 沒有 pdfGenerator
+        t = setup({ pdfMode: 'none' });
+        check('沒有 pdfGenerator：generatePdfForRecord 回 false、generateRecordPdf 回 failed', await t.api.generatePdfForRecord({ recordId: 'r' }) === false && await t.api.generateRecordPdf({ recordId: 'r', type: '代課' }) === 'failed');
+        t = setup({ pdfMode: 'none' });
+        await t.click();
+        check('沒有 pdfGenerator：不顯示「已核准並產生 PDF」，改提示可至紀錄頁重印', !has(t.toasts, /已核准並產生 PDF/) && has(t.toasts, /^已核准，可至紀錄頁重印$/, 'warning'), JSON.stringify(t.toasts));
+
+        // (4) 批次 batch／deferred 行為不變
+        t = setup({ override: async () => 'batch' });
+        await t.click();
+        check('批次完成（batch）：顯示「已核准並產生 PDF」，沒有重印提示', has(t.toasts, /^已核准並產生 PDF$/, 'success') && !has(t.toasts, /可至紀錄頁重印/), JSON.stringify(t.toasts));
+        t = setup({ override: async () => 'deferred' });
+        await t.click();
+        check('批次延後（deferred）：不顯示成功也不顯示重印提示', t.toasts.length === 0, JSON.stringify(t.toasts));
+        t = setup({ record: { recordId: 'rec1', type: '調課', batchId: 'b1' }, pendingListFails: true });
+        await t.click();
+        check('批次延後（實際函式、同批在途申請讀不到）：只顯示原本的延後說明，不顯示成功或重印提示',
+            t.toasts.length === 1 && t.toasts[0].type === 'warning' && /暫不產生調課單/.test(t.toasts[0].msg) && t.state.pdf === 0, JSON.stringify(t.toasts));
+    } finally {
+        console.error = origErr; console.warn = origWarn;
+    }
 }
 
 process.stdout.write(`\n${failed === 0 ? '全部通過' : '有失敗'}：通過 ${passed}、失敗 ${failed}\n`);

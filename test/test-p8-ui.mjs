@@ -120,5 +120,17 @@ const featuresCss = read('src/css/features.css');
     check('(4) 登入遮罩可捲動', /#v2-auth-gate[\s\S]{0,400}overflow-y:\s*auto/.test(read('src/css/features.css').split('body.v2-locked #v2-auth-gate {')[1] ? 'x #v2-auth-gate {' + read('src/css/features.css').split('body.v2-locked #v2-auth-gate {')[1].slice(0, 500) : ''));
 }
 
+/* ---- 確認視窗層級：必須蓋過其他對話框，且低於登入遮罩與提示訊息 ---- */
+{
+    const tokens = read('src/css/tokens.css');
+    const components = read('src/css/components.css');
+    const z = (name) => Number((new RegExp(`--z-${name}:\\s*(\\d+)`).exec(tokens) || [])[1]);
+    const [modal, confirmZ, authgate, toast] = ['modal', 'confirm', 'authgate', 'toast'].map(z);
+    check('確認視窗層級 token 存在且嚴格大於一般對話框', Number.isFinite(confirmZ) && confirmZ > modal, `${confirmZ} / ${modal}`);
+    check('確認視窗層級低於登入遮罩與提示訊息', confirmZ < authgate && confirmZ < toast, `${confirmZ} / ${authgate} / ${toast}`);
+    check('#confirm-modal 套用確認視窗層級 token', /#confirm-modal\s*\{\s*z-index:\s*var\(--z-confirm\);?\s*\}/.test(components));
+    check('樣式表版號已隨層級修正更新', /tokens\.css\?v=2\.8\.6/.test(html) && /components\.css\?v=2\.8\.6/.test(html));
+}
+
 console.log(`\n結果：${passed} 通過，${failed} 失敗`);
 process.exit(failed ? 1 : 0);

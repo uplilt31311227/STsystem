@@ -1116,8 +1116,7 @@ ${lines.join(NL)}${more}
     }
 
     /**
-     * 渲染「最後匯入：…」。showError() 會 innerHTML 清掉狀態區，所以每次渲染都確認
-     * 元素存在（不存在就補建在 .status-header 內），重新渲染即可恢復。
+     * 渲染「最後匯入：…」。每次渲染都確認元素存在（不存在就補建在 .status-header 內）。
      */
     renderLastImport() {
         const header = document.querySelector('#schedule-status .status-header');
@@ -1412,7 +1411,8 @@ ${lines.join(NL)}${more}
      */
     updateScheduleStatus(parseResult) {
         const statusBox = document.getElementById('schedule-status');
-        statusBox.classList.remove('hidden', 'error');
+        if (!statusBox) return;
+        this.clearScheduleStatusError(statusBox);
 
         document.getElementById('class-count').textContent = parseResult.classes.length;
         document.getElementById('teacher-count').textContent = parseResult.teachers.length;
@@ -3264,14 +3264,23 @@ ${lines.join(NL)}${more}
         }
         this.saveDataToStorage();
 
-        // 生成多節課 PDF（一次性）
-        await this.generateMultiCoursePDF(records, sortedCourses);
+        const syncText = isSignedIn() ? '並同步到雲端' : '';
+
+        // 生成多節課 PDF（一次性）。紀錄此時已儲存：PDF 失敗不可讓流程卡住，
+        // 否則使用者會以為送出失敗而重送。
+        try {
+            await this.generateMultiCoursePDF(records, sortedCourses);
+        } catch (err) {
+            console.error('多節代課 PDF 產生失敗:', err);
+            this.resetSubstituteFlow();
+            this.showToast(`已完成 ${records.length} 節課的代課申請${syncText}，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至紀錄查詢重印`, 'error', 10000);
+            return;
+        }
 
         // 完全重置流程
         this.resetSubstituteFlow();
 
         // 顯示結果
-        const syncText = isSignedIn() ? '並同步到雲端' : '';
         this.showToast(`已完成 ${records.length} 節課的代課申請${syncText}，PDF 已生成`, 'success', 4000);
     }
 
@@ -3317,15 +3326,23 @@ ${lines.join(NL)}${more}
         if (saved === false) return;
         this.saveDataToStorage();
 
-        // 生成 PDF
-        await this.generateSubstitutePDF(record);
+        const typeText = record.type === '調課' ? '調課' : '代課';
+        const syncText = isSignedIn() ? '並同步到雲端' : '';
+
+        // 生成 PDF。紀錄此時已儲存：PDF 失敗不可讓流程卡住，否則使用者會以為送出失敗而重送。
+        try {
+            await this.generateSubstitutePDF(record);
+        } catch (err) {
+            console.error('代課／調課 PDF 產生失敗:', err);
+            this.resetSubstituteFlow();
+            this.showToast(`${typeText}紀錄已儲存${syncText}，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至紀錄查詢重印`, 'error', 10000);
+            return;
+        }
 
         // 完全重置流程
         this.resetSubstituteFlow();
 
         // 顯示結果
-        const typeText = record.type === '調課' ? '調課' : '代課';
-        const syncText = isSignedIn() ? '並同步到雲端' : '';
         this.showToast(`${typeText}紀錄已儲存${syncText}，PDF 已生成`, 'success', 4000);
     }
 
@@ -5836,7 +5853,7 @@ ${lines.join(NL)}${more}
 
         if (scheduleData.length > 0) {
             const statusBox = document.getElementById('schedule-status');
-            statusBox.classList.remove('hidden', 'error');
+            this.clearScheduleStatusError(statusBox);
             document.getElementById('class-count').textContent = classes.length;
             document.getElementById('teacher-count').textContent = teachers.length;
             document.getElementById('course-count').textContent = scheduleData.length;
@@ -6005,17 +6022,50 @@ ${lines.join(NL)}${more}
      */
     showError(message) {
         const statusBox = document.getElementById('schedule-status');
+        if (!statusBox) return;
         statusBox.classList.remove('hidden');
         statusBox.classList.add('error');
-        statusBox.innerHTML = `
-            <div class="status-header">
-                <span class="status-icon">✗</span>
-                <span class="status-text">錯誤</span>
-            </div>
-            <div class="status-details">
-                <p>${esc(message)}</p>
-            </div>
-        `;
+
+        const icon = statusBox.querySelector('.status-icon');
+        if (icon) icon.textContent = '✗';
+        const text = statusBox.querySelector('.status-text');
+        if (text) text.textContent = '錯誤';
+
+        // 隱藏成功狀態的子區塊但不移除節點，讓後續匯入與編輯仍能更新計數、衝突與略過列
+        statusBox.querySelector('.status-details-inline')?.classList.add('hidden');
+        document.getElementById('schedule-conflicts')?.classList.add('hidden');
+        document.getElementById('schedule-import-warnings')?.classList.add('hidden');
+
+        let errBox = document.getElementById('schedule-error-details');
+        if (!errBox) {
+            errBox = document.createElement('div');
+            errBox.id = 'schedule-error-details';
+            errBox.className = 'status-details';
+            errBox.appendChild(document.createElement('p'));
+            statusBox.appendChild(errBox);
+        }
+        const p = errBox.querySelector('p') || errBox.appendChild(document.createElement('p'));
+        p.textContent = String(message ?? '');
+        errBox.classList.remove('hidden');
+    }
+
+    /**
+     * 把課表狀態區從錯誤狀態還原成成功狀態（標頭文字、錯誤訊息區、計數區）
+     */
+    clearScheduleStatusError(statusBox) {
+        if (!statusBox) return;
+        statusBox.classList.remove('hidden', 'error');
+        const icon = statusBox.querySelector('.status-icon');
+        if (icon) icon.textContent = '✓';
+        const text = statusBox.querySelector('.status-text');
+        if (text) text.textContent = '課表已載入';
+        statusBox.querySelector('.status-details-inline')?.classList.remove('hidden');
+        const errBox = document.getElementById('schedule-error-details');
+        if (errBox) {
+            errBox.classList.add('hidden');
+            const p = errBox.querySelector('p');
+            if (p) p.textContent = '';
+        }
     }
 
     /**
