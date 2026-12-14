@@ -30,6 +30,10 @@ export function pendingTag(detail) {
     return detail && detail.__pendingLabel ? `（${detail.__pendingLabel}）` : '';
 }
 
+/** 編輯既有紀錄時排除自身：id 與 recordId 任一相符即排除；未指定排除 id 時一律不排除。 */
+const isExcludedRecord = (r, excludeRecordId) =>
+    excludeRecordId != null && (r.id === excludeRecordId || r.recordId === excludeRecordId);
+
 /**
  * 單一衝堂判斷來源：某教師在指定日期／星期／節次是否已無法再被指派代課。
  * 推薦過濾（RecommendationEngine）與送出前攔截（DataManager.checkSubstituteTeacherConflict）
@@ -63,7 +67,7 @@ export function findTeacherConflict({ teacherName, date, weekday, period, schedu
 
     if (date) {
         const hit = (records || []).find(r =>
-            r.id !== excludeRecordId && r.date === date && r.period === period &&
+            !isExcludedRecord(r, excludeRecordId) && r.date === date && r.period === period &&
             (same(r.substituteTeacher) || same(r.swapTeacher)));
         if (hit) return { kind: 'covering', detail: hit, role: same(hit.swapTeacher) ? '調課' : '代課' };
     }
@@ -85,7 +89,7 @@ export function findSwapInConflict({ teacherName, date, period, records = [], ex
     const name = normalizeTeacherName(teacherName);
     if (!name || !date || !period) return null;
     const hit = (records || []).find(r =>
-        r && r.type === '調課' && r.id !== excludeRecordId &&
+        r && r.type === '調課' && !isExcludedRecord(r, excludeRecordId) &&
         r.swapDate === date && r.swapPeriod === period &&
         r.originalTeacher != null && normalizeTeacherName(r.originalTeacher) === name &&
         normalizeTeacherName(r.swapTeacher) !== name);
@@ -102,7 +106,7 @@ export function findLeaveOnDate({ teacherName, date, period = null, records = []
     const name = normalizeTeacherName(teacherName);
     if (!name || !date) return null;
     const hits = (records || []).filter(r =>
-        r && r.id !== excludeRecordId && r.date === date && r.originalTeacher != null && r.period &&
+        r && !isExcludedRecord(r, excludeRecordId) && r.date === date && r.originalTeacher != null && r.period &&
         (!period || r.period === period) &&
         r.status !== 'rejected' && r.type !== '調課' && !r.isSelfSwap &&
         normalizeTeacherName(r.originalTeacher) === name);

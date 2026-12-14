@@ -50,14 +50,14 @@ export function toNum(value, fallback = 0) {
 
 /**
  * 驗證動態 href / src：只放行 http(s)、blob:、mailto: 與同源相對路徑；
- * 其餘（javascript:、data: 等）回傳 '#'。回傳值已跳脫，可直接放進屬性。
+ * 其餘（javascript:、data: 等）與雙斜線或反斜線開頭的網址回傳 '#'。回傳值已跳脫，可直接放進屬性。
  */
 export function safeUrl(url) {
     const s = String(url ?? '').trim();
     // 瀏覽器解析網址時會忽略 tab、換行等控制字元（'java<TAB>script:' 仍是 javascript:），
     // 所以判斷 scheme 要在移除 ASCII 控制字元與空白（0x00 到 0x20）之後做。
     const probe = s.replace(/[\x00-\x20]/g, '');
-    if (/^(https?:|blob:|mailto:)/i.test(probe) || /^(?![a-z][a-z0-9+.-]*:)/i.test(probe)) {
+    if (/^(https?:|blob:|mailto:)/i.test(probe) || (!/^[\\/]{2}/.test(probe) && /^(?![a-z][a-z0-9+.-]*:)/i.test(probe))) {
         return escapeHtml(s);
     }
     return '#';

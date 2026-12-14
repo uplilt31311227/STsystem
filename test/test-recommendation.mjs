@@ -2,7 +2,7 @@
  * 代課推薦引擎單元測試：五層順序（同科目 → 班導師 → 同任課班級 → 空堂 → 兼課）與候選名單完整性
  * 執行：node test/test-recommendation.mjs
  */
-import { RecommendationEngine, findTeacherConflict } from '../src/js/modules/recommendationEngine.js';
+import { RecommendationEngine, findTeacherConflict, findSwapInConflict, findLeaveOnDate } from '../src/js/modules/recommendationEngine.js';
 
 console.log = () => {}; // 引擎本身有大量 debug log，測試時靜音
 let failed = 0;
@@ -136,6 +136,19 @@ check('(d) 同日同節調課 → kind covering（role 調課）', cf('無課表
 check('(d) 排除自身 id 後無衝突；不同日／無衝突回傳 null',
     cf('空堂', { records: covRecs, excludeRecordId: 'r1' }) === null && cf('空堂', { records: covRecs, date: '2026-09-22' }) === null);
 check('(d) 推薦過濾與共用函式一致：已代課者被排除', !engine.getRecommendations(target, schedule, teachers, '2026-09-21', covRecs).some(r => r.teacher.name === '空堂'));
+// 紀錄只帶 recordId（無 id）時，排除自身需同時比對 recordId
+const covRecs2 = [{ recordId: 'k1', date: '2026-09-21', period: '第一節', substituteTeacher: '空堂', className: '7年9班' }];
+check('(d) 以 recordId 排除自身後無衝突，未排除時仍衝突',
+    cf('空堂', { records: covRecs2, excludeRecordId: 'k1' }) === null && cf('空堂', { records: covRecs2 })?.kind === 'covering');
+const swapRec2 = [{ recordId: 'k2', type: '調課', swapDate: '2026-09-21', swapPeriod: '第一節', originalTeacher: '空堂', swapTeacher: '甲', status: 'approved' }];
+const leaveRec2 = [{ recordId: 'k3', type: '代課', date: '2026-09-21', period: '第一節', originalTeacher: '空堂', substituteTeacher: '乙', status: 'approved' }];
+check('(d) 調課移入與請假判斷也以 recordId 排除自身',
+    findSwapInConflict({ teacherName: '空堂', date: '2026-09-21', period: '第一節', records: swapRec2 }) !== null
+    && findSwapInConflict({ teacherName: '空堂', date: '2026-09-21', period: '第一節', records: swapRec2, excludeRecordId: 'k2' }) === null
+    && findLeaveOnDate({ teacherName: '空堂', date: '2026-09-21', records: leaveRec2 }) !== null
+    && findLeaveOnDate({ teacherName: '空堂', date: '2026-09-21', records: leaveRec2, excludeRecordId: 'k3' }) === null);
+check('(d) 未指定排除 id 時，不因紀錄 id 為 null 而被排除',
+    cf('空堂', { records: [{ id: null, date: '2026-09-21', period: '第一節', substituteTeacher: '空堂', className: '7年9班' }] })?.kind === 'covering');
 
 
 if (failed) { process.stdout.write(`\n${failed} 項失敗\n`); process.exit(1); }

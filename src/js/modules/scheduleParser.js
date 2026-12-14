@@ -367,7 +367,7 @@ export class ScheduleParser {
     normalizeWeekday(weekday) {
         if (!weekday) return null;
         const normalized = weekday.toString().trim();
-        return this.weekdayMap[normalized] || normalized;
+        return Object.prototype.hasOwnProperty.call(this.weekdayMap, normalized) ? this.weekdayMap[normalized] : normalized;
     }
 
     /**
@@ -378,7 +378,7 @@ export class ScheduleParser {
     normalizePeriod(period) {
         if (!period) return null;
         const normalized = period.toString().trim();
-        return this.periodMap[normalized] || normalized;
+        return Object.prototype.hasOwnProperty.call(this.periodMap, normalized) ? this.periodMap[normalized] : normalized;
     }
 
     /**

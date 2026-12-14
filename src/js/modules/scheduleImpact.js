@@ -33,7 +33,10 @@ export function findScheduleImpact({ scheduleData = [], teachers = [], requests 
 
     const itemKey = (r) => r.recordId || r.reqId || r.id;
     const slotTeacher = (item, date, weekday, period, className) => {
-        const others = established.filter(r => itemKey(r) !== itemKey(item) && r.fromRequestId !== item.reqId);
+        const ik = itemKey(item);
+        const others = established.filter(r => r !== item
+            && (!ik || itemKey(r) !== ik)
+            && (!item.reqId || r.fromRequestId !== item.reqId));
         const eff = applySwapsToSchedule(scheduleData, others, date);
         return eff.find(c => c.weekday === weekday && c.period === period && c.className === className) || null;
     };

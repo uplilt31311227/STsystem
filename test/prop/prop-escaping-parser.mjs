@@ -184,8 +184,11 @@ const okUrlArb = fc.oneof(
     fc.tuple(fc.constantFrom('mailto:', 'blob:https://'), segArb).map(([p, a]) => `${p}${a}@x.test`),
     fc.constantFrom('#frag', '', './a/b', '../a', '?q=1'),
 );
+// 以斜線或反斜線開頭的輸入（前後可夾控制字元）：只允許解析後仍與基底同源者
+const slashLeadArb = fc.tuple(ctrlArb, fc.array(fc.constantFrom('/', '\\'), { minLength: 1, maxLength: 3 }), ctrlArb, segArb)
+    .map(([lead, sl, mid, host]) => `${lead}${sl.join('')}${mid}${host}.example/x`);
 runProp('[safeUrl與批次] P1 safeUrl：非 "#" 的輸出還原後，屬白名單協定，或以 WHATWG URL 解析後與基底同源', fc.property(
-    fc.oneof(okUrlArb, dangerousArb, hostileArb.map(s => 'a' + s)),
+    fc.oneof(okUrlArb, dangerousArb, hostileArb.map(s => 'a' + s), slashLeadArb),
     (u) => {
         const out = safeUrl(u);
         if (out === '#') return true;
@@ -199,6 +202,9 @@ runProp('[safeUrl與批次] safeUrl 放行合法輸入：http(s)（含大寫協�
 runProp('[safeUrl與批次] safeUrl 手算例子（放行正常網址與相對路徑、輸出已跳脫）', fc.property(fc.constant(0), () =>
     safeUrl('https://a.b/c?d="e') === 'https://a.b/c?d=&quot;e' && safeUrl('./a/b.pdf') === './a/b.pdf'
     && safeUrl('java\tscript:alert(1)') === '#' && safeUrl('JaVa\u0000script:alert(1)') === '#'), { numRuns: 1 });
+runProp('[safeUrl與批次] safeUrl 手算例子（雙斜線與反斜線開頭的網址不放行，單斜線路徑照常放行）', fc.property(fc.constant(0), () =>
+    safeUrl('//a.example/x') === '#' && safeUrl('/\\a.example/x') === '#' && safeUrl('\\\\a.example/x') === '#'
+    && safeUrl('\\/a.example/x') === '#' && safeUrl('/\t/a.example/x') === '#' && safeUrl('/a/b.pdf') === '/a/b.pdf'), { numRuns: 1 });
 
 // P3 checkBatchWithdrawable 忽略 isSelfSwap：加入任意自我調課紀錄不改變結論
 const reqArb = fc.record({

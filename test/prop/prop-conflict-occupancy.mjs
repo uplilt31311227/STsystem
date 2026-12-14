@@ -76,6 +76,17 @@ runProp('[衝堂重驗] P2 傳入 excludeRecordId 等價於先濾掉該筆紀錄
         return nullness(a) === nullness(b);
     }));
 
+runProp('[衝堂重驗] P2c 紀錄只帶 recordId（無 id）時，excludeRecordId 同樣等價於先濾掉該筆',
+    fc.property(subQArb, recordsArb, fc.nat({ max: 8 }), (q, records, k) => {
+        const ex = `r${k}`;
+        const only = records.map(({ id, ...rest }) => ({ ...rest, recordId: id }));
+        const a = findAssignmentConflict(q, only, ex);
+        const b = findAssignmentConflict(q, only.filter(r => r.recordId !== ex));
+        const c = findLeaveOnDate({ teacherName: q.originalTeacher, date: q.date, records: only, excludeRecordId: ex });
+        const d = findLeaveOnDate({ teacherName: q.originalTeacher, date: q.date, records: only.filter(r => r.recordId !== ex) });
+        return nullness(a) === nullness(b) && nullness(c) === nullness(d);
+    }));
+
 runProp('[衝堂重驗] P2b 唯一佔用者被排除後必為 null、未排除則必衝突', fc.property(subQArb, (q) => {
     const r = { id: 'only', type: '代課', date: q.date, period: q.period, className: 'C9',
         originalTeacher: '戊', substituteTeacher: q.substituteTeacher, status: 'approved' };

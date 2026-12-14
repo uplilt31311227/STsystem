@@ -50,5 +50,15 @@ await suite.case('一列多個問題時原因併列；Y=0 時 warnings 為空陣
     eq(good.skippedCount, 0, 'skippedCount = 0');
 });
 
+await suite.case('星期與節次正規化：任意字串不會命中物件內建屬性，未知值原樣回傳', () => {
+    const parser = new ScheduleParser();
+    for (const v of ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf']) {
+        eq(parser.normalizeWeekday(v), v, `星期 ${v} 原樣回傳`);
+        eq(parser.normalizePeriod(v), v, `節次 ${v} 原樣回傳`);
+    }
+    eq(parser.normalizeWeekday('星期二'), '週二', '已知星期仍正常對應');
+    eq(parser.normalizePeriod('3'), '第三節', '已知節次仍正常對應');
+});
+
 suite.print();
 process.exit(suite.failed ? 1 : 0);

@@ -18,7 +18,7 @@
  *     交易內的讀取不受 rules 評估配額限制。真實交易隔離由 test/emulator/p6-concurrency.mjs（8 案）覆蓋。
  *   - 交錯由 fc.scheduler 控制：每次非同步 I/O（讀、查詢、寫、退避）都是一個讓出點。
  *
- * 定義域說明：[課表解析] 的欄位值不含繼承自 Object.prototype 的名稱；[影響分析] 的產生器讓每筆已成立紀錄都帶
+ * 定義域說明：[影響分析] 的產生器讓每筆已成立紀錄都帶
  * recordId 與 fromRequestId；[九年級畢業] 的日期取格式合法者。
  *
  * 執行：node test/prop/prop-invariants-model.mjs（環境變數 FC_SEED、FC_NUM_RUNS 同其他 prop 檔）
@@ -208,11 +208,10 @@ const parser = new ScheduleParser();
 const WK_ALIAS = { '週一': '週一', '星期一': '週一', '一': '週一', '1': '週一', '週二': '週二', '星期二': '週二', '二': '週二', '2': '週二', '週三': '週三', '星期三': '週三', '三': '週三', '3': '週三', '週四': '週四', '星期四': '週四', '四': '週四', '4': '週四', '週五': '週五', '星期五': '週五', '五': '週五', '5': '週五' };
 const PD_ALIAS = {};
 ['一', '二', '三', '四', '五', '六', '七', '八'].forEach((c, i) => { PD_ALIAS[`第${c}節`] = `第${c}節`; PD_ALIAS[String(i + 1)] = `第${c}節`; PD_ALIAS[`第${i + 1}節`] = `第${c}節`; });
-const nonProto = (s) => !(String(s).trim() in Object.prototype);
 const BASE_HEADERS = { weekday: '週次', period: '節次', className: '班級', teacher: '教師姓名', domain: '領域', subject: '科目', courseName: '語言別/校訂課程名稱', category: '類別' };
-const wdCell = fc.oneof(fc.constantFrom('週一', '星期二', '三', '4', '週五', ' 週三 ', 1, 5), fc.constantFrom('週六', '星期日', '0', '9', '', undefined, null, '  ', 0), fc.string({ maxLength: 4 }).filter(nonProto));
-const pdCell = fc.oneof(fc.constantFrom('第一節', '2', '第3節', '第八節', ' 第四節', 5, 8), fc.constantFrom('第九節', '0', '9', '', undefined, null, 0), fc.string({ maxLength: 4 }).filter(nonProto));
-const textCell = fc.oneof(fc.constantFrom('A師', 'B師', '701', '702', ' 703 ', 701, '', '  ', undefined, null), fc.string({ maxLength: 5 }).filter(nonProto));
+const wdCell = fc.oneof(fc.constantFrom('週一', '星期二', '三', '4', '週五', ' 週三 ', 1, 5), fc.constantFrom('週六', '星期日', '0', '9', '', undefined, null, '  ', 0), fc.string({ maxLength: 4 }));
+const pdCell = fc.oneof(fc.constantFrom('第一節', '2', '第3節', '第八節', ' 第四節', 5, 8), fc.constantFrom('第九節', '0', '9', '', undefined, null, 0), fc.string({ maxLength: 4 }));
+const textCell = fc.oneof(fc.constantFrom('A師', 'B師', '701', '702', ' 703 ', 701, '', '  ', undefined, null), fc.string({ maxLength: 5 }));
 const rowArb = fc.record({ weekday: wdCell, period: pdCell, className: textCell, teacher: textCell, domain: textCell, subject: textCell, courseName: textCell, category: textCell, freq: fc.constantFrom(undefined, '', '1', '2') });
 const parseCase = fc.record({
     rows: fc.array(rowArb, { minLength: 1, maxLength: 12 }),
@@ -439,9 +438,9 @@ const teacherPick = fc.constantFrom('A', 'B', 'C', 'Z');
 const swapArb = fc.tuple(slotArb, teacherPick, slotArb, teacherPick).map(([s, a, t, b]) => swapBody({ ...s, who: a }, { ...t, who: b }));
 const impactCase = fc.record({
     recs: fc.array(swapArb, { minLength: 1, maxLength: 5 }),
-    froms: fc.array(fc.constantFrom('q1', 'q2', 'q3'), { minLength: 5, maxLength: 5 }),
+    froms: fc.array(fc.constantFrom('q1', 'q2', 'q3', undefined), { minLength: 5, maxLength: 5 }),
     reqs: fc.array(swapArb, { maxLength: 3 }),
-    reqIds: fc.array(fc.constantFrom('q1', 'q2', 'q3', 'q4'), { minLength: 3, maxLength: 3 }),
+    reqIds: fc.array(fc.constantFrom('q1', 'q2', 'q3', 'q4', undefined), { minLength: 3, maxLength: 3 }),
     selfInList: fc.boolean(),
 });
 runProp('[影響分析] findScheduleImpact：每筆紀錄／申請的影響原因，等於「只排除它自己與其來源申請」後重算的結果（含 established 內同一物件參考）', fc.property(impactCase, ({ recs, froms, reqs, reqIds, selfInList }) => {
@@ -455,7 +454,8 @@ runProp('[影響分析] findScheduleImpact：每筆紀錄／申請的影響原�
     const key = (r) => r.recordId || r.reqId || r.id;
     const reasonsOf = (item) => {
         const out = [];
-        const others = established.filter(r => r !== item && key(r) !== key(item) && !(item.reqId && r.fromRequestId === item.reqId));
+        const ik = key(item);
+        const others = established.filter(r => r !== item && (!ik || key(r) !== ik) && !(item.reqId && r.fromRequestId === item.reqId));
         const eff = applySwapsToSchedule(SCHED, others, item.date);
         const roles = [['原任課教師', item.originalTeacher], item.type === '調課' ? ['互換教師', item.swapTeacher] : ['代課教師', item.substituteTeacher]];
         for (const [label, name] of roles) if (name && !known.has(name)) out.push(`${label}「${name}」已不在教師名單與課表中`);

@@ -111,5 +111,15 @@ check('同名：候選說明含信箱與代碼', /a@x/.test(describeTeacherCandi
 const self = await resolveTeacherIds(dup, [{ key: 'o', name: '李大明', preferTeacherId: 't_a' }], null);
 check('同名：發起人就是其中一位時不需選擇', self.o === 't_a');
 
+// 影響檢查：被分析的紀錄沒有 reqId、其他紀錄沒有 fromRequestId 時，其他已成立紀錄仍須套用
+{
+    const SC = [{ weekday: '週一', period: '第一節', className: '701', teacher: 'A' }];
+    const mk = (id, swapTeacher, swapDate, wd, createdAt) => ({ recordId: id, type: '調課', status: 'approved', originalTeacher: 'A', swapTeacher, date: '2030-01-07', weekday: '週一', period: '第一節', className: '701', swapDate, swapWeekday: wd, swapPeriod: '第一節', createdAt });
+    const other = mk('r2', 'B', '2030-01-08', '週二', '1');
+    const item = mk('r1', 'C', '2030-01-09', '週三', '2');
+    const res = findScheduleImpact({ scheduleData: SC, teachers: ['A', 'B', 'C'], records: [other, item], today: '' });
+    const why = (res.records.find(x => x.item === item) || { reasons: [] }).reasons.join('|');
+    check('影響檢查：缺 reqId／fromRequestId 的紀錄不連帶排除其他已成立紀錄', why.includes('「B」'), why);
+}
 console.log(failed === 0 ? '\n全部通過' : `\n${failed} 項失敗`);
 process.exit(failed === 0 ? 0 : 1);
