@@ -1,5 +1,37 @@
 # 版本紀錄 (Changelog)
 
+## [2026-12-14] 優化：第三方函式庫按需載入、讀取與運算加速、修正數項前端缺陷、補強自動化測試（尚未部署）
+
+- **第三方函式庫改為按需載入**：首屏不再下載 PapaParse、jsPDF、SheetJS、html2canvas（共 4 個函式庫），改由新模組 `modules/lazyVendor.js` 在第一次使用（課表 CSV／Excel 匯入、名冊 CSV 批次匯入、月結算 Excel 匯出、各 PDF 產生）時才載入。網址、版本、SHA-384 SRI 與 `crossorigin` 不變，CSP 不變。載入有 20 秒逾時，逾時或失敗後會清除殘留腳本，可再試一次；若遇連線掛住未回應，仍須重新整理頁面（錯誤訊息已如此提示）。頁面載入後才斷線時，首次使用這些功能需要連線，恢復連線即可。
+- **紀錄明細讀取去重**：啟動預讀與即時訂閱首次快照會幾乎同時補讀同一批紀錄的私有明細，已在途的紀錄改為共用同一個請求；失敗不快取，切換身分或登出時清空。
+- **教師名冊短時顯示快取**：只用在「讀取同意書時把教師 id 對照成姓名」的純顯示處，同一所學校 60 秒內複用結果；空結果與本機快取的結果不進快取，讀取前先固定學校路徑；教師新增、修改、刪除、還原名冊、登出與切換身分時作廢。所有會影響寫入決策的讀取維持每次直讀伺服器。
+- **純運算加速（輸出語意不變）**：`findScheduleImpact`、`sortRecordsForView`、`applySwapsToSchedule`、`getRecommendations` 改用索引與預先分組，公開介面與輸出不變。
+- **行為變更**：推薦引擎的診斷日誌預設不再輸出。需要時在瀏覽器開發者工具主控台輸入 `globalThis.__ST_DEBUG = true`（重新整理後失效），或 `localStorage.setItem('stsystem.debug.recommend', '1')`（持久，`localStorage.removeItem('stsystem.debug.recommend')` 關閉）。
+- **修正**：
+  - 課表重匯入與刪師的影響分析、待辦卡片提示：非由申請建立（缺少來源申請編號）的已成立調課紀錄，過去可能被一併誤排除而漏列，現會正確列出受影響紀錄；不影響寫入、月結算或權限。
+  - 衝堂檢查排除自身紀錄時，同時比對紀錄編號。
+  - 課表的星期與節次正規化不再誤認物件內建屬性名稱。
+  - `safeUrl` 拒絕以雙斜線或反斜線開頭的網址。
+  - 代課／調課紀錄儲存後若 PDF 產生失敗，會重置流程並提示「紀錄已儲存」，避免重複送出。
+  - 課表狀態區顯示錯誤時，改以非破壞性方式切換，不再移除狀態區的子元素。
+  - 課表編輯器編輯課程時按「刪除」，確認視窗現在會顯示在編輯視窗之上，滑鼠可直接點選（新增確認視窗專用層級，樣式表版號 2.8.6）。
+  - V2 核准申請後，若 PDF 產生失敗，不再接著顯示「已核准並產生 PDF」；改為只顯示失敗原因與「已核准，可至紀錄頁重印」。核准本身不受影響。
+  - 切換身分時，進行中的待辦清單預讀結果不再寫回新身分的畫面（請求期間身分已改變即丟棄成功與失敗結果）。
+- **清理**：移除 `app.js` 中已無呼叫點的 `onTeacherSelected()`（原記於 ISSUES_LOG 的死碼待刪清單）、15 個零引用函式與方法等，詳見 2026-12-13 條目。
+- **移除未使用的 jsPDF-AutoTable**：全專案沒有任何呼叫，PDF 一律以 html2canvas 轉圖後貼入 jsPDF；移除後 PDF 載入由「jsPDF 載入完才載入外掛」改為 jsPDF 與 html2canvas 並行，最壞逾時由約 40 秒降為 20 秒，並少一個第三方腳本來源的失敗點。CSP 不變，PDF 輸出與移除前逐頁一致。
+- **測試**：新增 `fast-check` 開發依賴（`devDependencies`，固定 4.11.0）與屬性測試（`npm run test:prop`）、按需載入與讀取快取的離線單元測試（含教師新增寫入進行中被讀取時快取失效時機的測試）。
+- **未改動 `firestore.rules` 與 `cloud-functions/`**；部署順序與回退注意事項見 `docs/DEPLOYMENT.md`「前端按需載入函式庫的兩階段部署」。
+
+## [2026-12-13] 清理：移除休眠死碼與過時檔案、收斂 PDF 版面重複碼（尚未部署）
+
+- 移除一次性 114-2 課表 Python 腳本 5 支，`main.py`、`read_excel.ps1`、`export_csv.ps1`、`test/run_tests.py` 停止追蹤（已列 `.gitignore`，本機檔保留）。
+- 移除全專案零呼叫的休眠函式與方法（資料管理、課表解析、推薦引擎、PDF 結算表、角色判斷、紀錄編輯、`app.js` 5 個舊事件方法等），並移除對應的舊結算表測試案例。
+- 移除 7 支過時手動測試（`test/v2-*-test.js`、`test/test-runner.html`），`docs/V2_PERMISSION_SYSTEM.md`、`docs/V2_E2E_CHECKLIST.md` 已標註移除與替代測試。
+- `pdfGenerator.js` 把 3 組逐字重複的 HTML 版面區塊收進內部函式；改前改後以 4 組固定輸入比對，HTML 字元與逐頁點陣皆無差異。
+- 抽出 `getCurrentAcademicYear`（`semesterUtils.js`）、`extractSchoolNameFromFileName`（新模組 `schoolName.js`）、`collectAffectedSwapSlots`（`slotOccupancy.js`），`app.js` 改為委派，並補屬性測試。
+- 未改動 `firestore.rules`、`cloud-functions/`、結算輸出與權限語意；`google-apps-script/Code.gs` 與 `settlementCalculator.js` 維持原樣。
+- 測試：`npm run check`、`npm test`、`npm run test:prop` 全過。
+
 ## [2026-12-06] 修正：平台管理員輸入 183511 顯示「找不到學校」（2026-12-06 已部署）
 
 - 原因：選校畫面把輸入的代碼原樣當 schoolId，教育部代碼 `183511` 沒有轉成正式站的 `inhu`；而 `inhu` 早於學校名錄（`schoolDirectory`）機制，名錄裡沒有它，所以清單顯示「學校名錄沒有資料」。

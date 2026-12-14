@@ -97,4 +97,4 @@ python -m http.server 8000
 - 本專案為純前端 SPA，無後端伺服器
 - Firebase config 為前端公開設定，已包含在 index.html 中
 - 課表格式僅支援人力資源網2.0匯出格式
-- PDF 生成使用 jsPDF + AutoTable，需注意中文字型支援
+- PDF 生成：以 html2canvas 將 HTML 版面轉成圖片後放入 jsPDF（jsPDF 無法直接輸出中文字型）；jsPDF、html2canvas 等函式庫由 `src/js/modules/lazyVendor.js` 按需載入

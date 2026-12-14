@@ -1,6 +1,6 @@
 ---
 created: 2026-04-10
-updated: 2026-11-10
+updated: 2026-12-14
 tags:
   - deployment
 ---
@@ -100,7 +100,6 @@ emulator 模式（設了 `FIRESTORE_EMULATOR_HOST`）不需要帳號。`firestor
 - PapaParse 5.4.1 - CSV 解析
 - SheetJS (xlsx) 0.20.3 - Excel 讀取（`cdn.sheetjs.com` 官方修補版；cdnjs 的 0.18.5 有 CVE-2023-30533／CVE-2024-22363 且已停止更新）
 - jsPDF 3.0.3 - PDF 生成
-- jsPDF-AutoTable 3.8.1 - PDF 表格
 - html2canvas 1.4.1 - HTML 轉圖（PDF 中文支援）
 - Firebase SDK 10.7.1 - 以動態 `import()` 自 `www.gstatic.com` 載入（無法加 SRI）
 
@@ -211,6 +210,56 @@ emulator 模式（設了 `FIRESTORE_EMULATOR_HOST`）不需要帳號。`firestor
 3. 兩者之間的空窗期內，組長的核准與代發會暫時失敗（可重試）；教師送出帶假別事由的代課與調課申請也會被拒（v2.16 起，舊 rules 不認得 `hasDetail`），請教師稍後重送；舊頁面寫課表會被拒，請教務人員重新整理頁面。
 4. 部署後確認：組長核准一筆測試申請成功、`config/recordsLock` 的 `seq` 有遞增、教師自我調課仍可成立。
 5. 序號鎖的涵蓋範圍與例外見 `firestore.rules` 檔頭第 15 點。
+
+### 前端按需載入函式庫的兩階段部署（尚未部署）
+
+首屏不再載入 PapaParse、jsPDF、SheetJS、html2canvas（共 4 個函式庫；程式從未呼叫的 jsPDF-AutoTable 已一併移除），改由 `src/js/modules/lazyVendor.js` 在使用時才載入（網址、版本、SHA-384 SRI、`crossorigin` 與原 `index.html` 一致；CSP 不變）。這個變更需分兩階段上線，兩階段各對應一筆 commit：
+
+1. **第 1 階段**（`feat: 新增 lazyVendor 按需載入模組與入口掛鉤（暫保留首屏 CDN 標籤供兩階段部署）`，`deccc98`）：新增 `lazyVendor.js` 與各入口的 `await ensure*()`，`index.html` 仍保留 5 支 CDN `<script defer>`。全域物件已存在時 `ensure*()` 直接回傳，所以新舊 `index.html`、新舊模組混搭都能運作。
+2. **第 2 階段**（`refactor: 移除 index.html 首屏 CDN 腳本並更新靜態與按需載入測試`，`79f896e`，及其後的發布分支最新版本）：移除 5 支 CDN 標籤。
+
+GitHub Pages 的 HTML 與 JS 都有瀏覽器快取。若兩階段同時上線，使用者會短暫拿到「快取中的舊 JS 模組（直接用全域變數、沒有 `await`）搭配新的 `index.html`（已無 CDN 標籤）」，課表 CSV／xlsx、名冊 CSV、月結算 Excel、調代課 PDF 四項功能都會失效。因此必須兩階段分開上線。
+
+#### 部署時舊頁面與新程式混用的三點注意
+
+1. **第 1 階段只能推送過渡 commit，不可推分支頂端。** GitHub Pages 部署的是 master 推到哪就是哪；直接推分支頂端等於同時上第 1、2 階段。例：`git push origin deccc98:master`。等過最大 `max-age` 並加餘裕（建議 30 分鐘以上）後，才推第 2 階段（分支頂端）。
+2. **從第 2 階段回退時，禁止一步退回 `deccc98` 之前的版本。** 一步退回會重現「無 CDN 標籤的新 `index.html`＋沒有 `ensure*()` 的舊 JS」，四項功能全壞。正確順序：先退回含 CDN 標籤與 `lazyVendor` 的過渡版（`deccc98`），等過 `max-age`（30 分鐘以上），再退更早的版本。這第二段亦可能短暫出現新舊模組快取錯位，建議離峰操作或提醒使用者強制重新整理。
+3. **既有模組新增具名匯出造成的啟動風險。** `slotOccupancy.js` 新增 `collectAffectedSwapSlots` 與另外 6 個匯出、`v2/semesterUtils.js` 新增 `getCurrentAcademicYear`，且被 `app.js`、`scheduleImpact.js` 以靜態具名匯入。第 1 階段上線當下，若使用者瀏覽器快取了舊的這兩支檔案卻拿到新的 `app.js`／`scheduleImpact.js`，模組連結期會直接失敗、整站無法啟動，最長約一個 `max-age`（GitHub Pages 通常 10 分鐘），重新整理即恢復，無資料寫入風險。處置是以部署順序控管，不加程式碼相容層（見下方方案 A／B）。之後新增匯出不得被他檔以靜態具名匯入（改用 `import * as ns`，以 `ns.fn?.()` 呼叫）。
+
+#### 部署方案
+
+**方案 A（建議）：離峰兩階段。** 接受第 1 階段切換當下最多約一個 `max-age` 的啟動錯誤窗口（重新整理即恢復），選夜間或週末離峰操作。
+
+1. 部署前備份：建立現行線上 master 的備份分支。用 `curl -I` 實測正式站 `index.html`、`src/js/app.js`、`src/js/modules/slotOccupancy.js`、`src/js/modules/v2/semesterUtils.js` 的 `cache-control: max-age`（通常為 600 秒），並看 `etag`／`last-modified`。
+2. 第 1 階段：只推 `deccc98`（`git push origin deccc98:master`），不推分支頂端。
+3. 冷卻等待：超過步驟 1 實測的最大 `max-age` 再加餘裕，建議 30 分鐘以上。
+4. 第 2 階段：推送最終分支頂端。上線後用無痕視窗開首頁，開發者工具 Network 確認首屏沒有 `cdnjs.cloudflare.com`、`cdn.sheetjs.com` 請求；再各操作一次課表匯入（`.csv` 與 `.xlsx`）、名冊 CSV 批次匯入、月結算匯出 Excel、下載調代課 PDF，確認按需載入成功且 console 無 CSP／SRI 錯誤。
+
+**方案 B（零啟動中斷）：三階段。** 若連上述啟動錯誤窗口都不可接受：
+
+1. 第 0 階段：自線上 master 另切一筆只補出新匯出的前置 commit（`slotOccupancy.js` 補上新增的 7 個匯出、`v2/semesterUtils.js` 補上 `getCurrentAcademicYear`，不動 `app.js` 與 `scheduleImpact.js`），推上 master 後等超過最大 `max-age`（30 分鐘以上）。
+2. 第 1 階段：推 `deccc98`，再等 30 分鐘以上。
+3. 第 2 階段：推最終分支頂端。
+
+**回退紀律（兩方案皆適用，不可跳步）：** 在第 2 階段之後，先退回 `deccc98`，等過最大 `max-age`（30 分鐘以上）後，才可再退回上線前的備份分支。嚴禁一步退到 `deccc98` 之前。
+
+#### 其他注意事項
+
+- 函式庫載入失敗的處理：`lazyVendor` 會移除失敗的 script 節點並清除快取，載入逾時（20 秒）或失敗時，可再試一次；若遇連線掛住未回應，重試會併入舊請求，仍須重新整理頁面。錯誤訊息已提示「請再試一次；仍失敗請重新整理頁面」。
+- 頁面載入後才斷線時，首次使用 CSV／xlsx 匯入、月結算匯出、PDF 需要連線；恢復連線即可，用過一次後再斷線仍可使用。
+- 本分支未改動 `firestore.rules` 與 `cloud-functions/`，不需 rules 部署動作。
+
+#### 開發與除錯開關
+
+- `fast-check`（屬性測試套件）列在 `devDependencies`，不影響正式站，只有 `npm ci` 時安裝；對應指令為 `npm run test:prop`。
+- 推薦引擎（`recommendationEngine.js`）的診斷日誌預設關閉，需要時以下列任一方式開啟：
+
+| 開關 | 設定方式 | 效果 |
+|---|---|---|
+| `globalThis.__ST_DEBUG === true` | 在瀏覽器開發者工具主控台輸入 `globalThis.__ST_DEBUG = true`（重新整理後失效） | 開啟 |
+| `localStorage['stsystem.debug.recommend'] === '1'` | 主控台輸入 `localStorage.setItem('stsystem.debug.recommend', '1')`（持久；`localStorage.removeItem('stsystem.debug.recommend')` 關閉） | 開啟 |
+
+  讀取 `localStorage` 包在 `try/catch`，隱私模式或無 `localStorage` 的環境視為關閉，不會丟例外。
 
 ### 開發工具
 - Node.js (可選，用於本地開發)
