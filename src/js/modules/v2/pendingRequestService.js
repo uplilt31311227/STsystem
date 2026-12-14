@@ -868,23 +868,6 @@ async function commitAdminRecords(payloads, { batch }) {
     return saved;
 }
 
-/** admin 編輯已成立的 record。 */
-export async function adminEditRecord(recordId, patch) {
-    if (!roleSvc.isAdmin()) {
-        throw new Error('僅組長可編輯紀錄');
-    }
-    const before = await dataSvc.getSubstituteRecord(recordId);
-    if (!before) throw new Error('找不到紀錄');
-    const after = await dataSvc.updateSubstituteRecord(recordId, patch);
-    await logger.log(
-        LOG_ACTIONS.EDIT,
-        LOG_TARGET_TYPES.SUBSTITUTE_RECORD,
-        recordId,
-        { before, after, affectedTeacherIds: buildAffectedList(before) }
-    );
-    return after;
-}
-
 /** admin 刪除已成立的 record。 */
 export async function adminDeleteRecord(recordId) {
     if (!roleSvc.isAdmin()) {

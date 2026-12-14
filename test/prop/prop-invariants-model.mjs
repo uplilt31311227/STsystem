@@ -18,8 +18,8 @@
  *     交易內的讀取不受 rules 評估配額限制。真實交易隔離由 test/emulator/p6-concurrency.mjs（8 案）覆蓋。
  *   - 交錯由 fc.scheduler 控制：每次非同步 I/O（讀、查詢、寫、退避）都是一個讓出點。
  *
- * 定義域說明：[影響分析] 的產生器讓每筆已成立紀錄都帶
- * recordId 與 fromRequestId；[九年級畢業] 的日期取格式合法者。
+ * 定義域說明：[影響分析] 的產生器讓已成立紀錄的 fromRequestId 與待審申請的 reqId 都可能是 undefined
+ * （缺識別欄位的資料也在定義域內）；[九年級畢業] 的日期取格式合法者。
  *
  * 執行：node test/prop/prop-invariants-model.mjs（環境變數 FC_SEED、FC_NUM_RUNS 同其他 prop 檔）
  */

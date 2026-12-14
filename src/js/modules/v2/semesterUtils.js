@@ -29,6 +29,18 @@ function academicYearROC(year, month) {
     return month >= 8 ? (year - 1911) : (year - 1912);
 }
 
+/**
+ * 取得指定日期（本地時區）所屬的學年度（民國）。
+ * 台灣學年度自 8 月起跳：8 月～翌年 7 月同屬一個學年度。
+ * 例：2026-07-31 → 民國 115 年 7 月，7 < 8，屬 114 學年度；
+ *     2026-08-01 → 民國 115 年 8 月，屬 115 學年度。
+ * @param {Date} [date=new Date()]
+ * @returns {number}
+ */
+export function getCurrentAcademicYear(date = new Date()) {
+    return academicYearROC(date.getFullYear(), date.getMonth() + 1);
+}
+
 /** 月份（1-12）換算成學期（1 或 2）。8 月～翌年 1 月為第 1 學期，2～7 月為第 2 學期。 */
 function semesterOfMonth(month) {
     return (month >= 8 || month === 1) ? 1 : 2;

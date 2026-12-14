@@ -5064,8 +5064,7 @@ function patchDataManager() {
      * 變成極難追查的偶發衝堂誤判。原實作（dataManager.js:486）也是回傳 [...] 複本。
      *
      * (startDate, endDate, teacherFilter) 三個篩選參數比照原實作套用，排序也比照原實作
-     * 「日期新到舊」——dataManager.getMonthlyRecords() 內部就是帶日期參數呼叫本方法，
-     * 若在此靜默忽略參數，那條路徑會拿到全部紀錄而完全沒有錯誤訊號。
+     * 「日期新到舊」；若在此靜默忽略參數，呼叫端會拿到全部紀錄而完全沒有錯誤訊號。
      *
      * ⚠️ Stage 1（讀取成本止血）起，_v2RecordsCache 只是即時訂閱視窗（最近
      * V2_RECORDS_PAGE_SIZE 筆，見 schoolDataService.subscribeSubstituteRecords），不再是全校

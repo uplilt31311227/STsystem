@@ -11,7 +11,6 @@
 
 import {
     uploadToCloud,
-    downloadFromCloud,
     enableRealtimeSync,
     disableRealtimeSync,
     checkInitialSync,
@@ -162,16 +161,6 @@ export class DataManager {
     }
 
     /**
-     * 判斷一筆課程目前是否有效（未因九年級畢業而停用）
-     * @param {Object} course - 課程物件
-     * @returns {boolean}
-     */
-    isCourseActive(course) {
-        if (!this.isGrade9Disabled()) return true;
-        return !this.isGraduatedClass(course && course.className);
-    }
-
-    /**
      * 取得「有效」課表資料（九年級已畢業時排除九年級課程）
      * 用於調代課推薦，避免已畢業班級的課擋住老師
      * @returns {Array} 過濾後的課表資料
@@ -244,11 +233,6 @@ export class DataManager {
     /** 取得科目→領域對應表 */
     getSubjectDomainMap() {
         return this.settings.subjectDomainMap || {};
-    }
-
-    /** 設定（覆寫）科目→領域對應表 */
-    setSubjectDomainMap(map) {
-        this.settings.subjectDomainMap = map || {};
     }
 
     /** 取得所有科目名稱（依筆劃/字典序排序） */
@@ -482,17 +466,6 @@ export class DataManager {
         return this.getActiveScheduleData()
             .filter(course => course.weekday === weekday && course.period === period)
             .map(course => course.teacher);
-    }
-
-    /**
-     * 取得指定時段空堂的教師清單
-     * @param {string} weekday - 星期
-     * @param {string} period - 節次
-     * @returns {Array} 空堂教師資料清單
-     */
-    getFreeTeachers(weekday, period) {
-        const busyTeachers = this.getBusyTeachers(weekday, period);
-        return this.teachers.filter(teacher => !busyTeachers.includes(teacher.name));
     }
 
     /**
@@ -732,24 +705,6 @@ export class DataManager {
     }
 
     /**
-     * 取得指定月份的調代課紀錄
-     * @param {number} year - 年份
-     * @param {number} month - 月份（1-12）
-     * @returns {Array} 該月份的紀錄
-     *
-     * 輕 #13（驗收修復，未動邏輯，僅加註警告）：呼叫的是同步版 getSubstituteRecords()——
-     * V2 模式下只讀即時訂閱視窗（最近 N 筆），指定月份若落在視窗外會漏算。目前全專案
-     * 沒有任何呼叫端使用這支方法（`grep -rn "getMonthlyRecords" src/js/` 只有本檔定義處），
-     * 屬未串接的既有方法，暫不需要處理；若未來要接上，應改呼叫 getSubstituteRecordsAsync()，
-     * 不要直接用這支同步版本。
-     */
-    getMonthlyRecords(year, month) {
-        const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
-        const endDate = `${year}-${String(month).padStart(2, '0')}-31`;
-        return this.getSubstituteRecords(startDate, endDate);
-    }
-
-    /**
      * 檢查該課堂是否已有調代課紀錄（衝堂檢查）
      * @param {string} date - 日期
      * @param {string} period - 節次
@@ -969,20 +924,6 @@ export class DataManager {
     }
 
     /**
-     * 從雲端載入資料
-     * @returns {Promise<Object|null>}
-     */
-    async loadFromCloudStorage() {
-        if (!isSignedIn()) {
-            console.log('未登入，無法從雲端載入');
-            return null;
-        }
-
-        const data = await downloadFromCloud();
-        return data;
-    }
-
-    /**
      * 啟用即時同步
      * @returns {Function} 取消監聽函數
      */
@@ -1065,18 +1006,5 @@ export class DataManager {
                 console.error('資料變更回調執行錯誤:', error);
             }
         });
-    }
-
-    /**
-     * 取得資料摘要（用於同步衝突顯示）
-     * @returns {Object}
-     */
-    getDataSummary() {
-        return {
-            recordCount: this.substituteRecords.length,
-            teacherCount: this.teachers.length,
-            classCount: this.classes.length,
-            lastModified: this.lastModified
-        };
     }
 }

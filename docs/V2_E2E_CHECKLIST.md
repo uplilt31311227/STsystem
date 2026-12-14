@@ -109,11 +109,11 @@ tags:
 
 > 確保 V2 開發過程未污染穩定版（master 分支既有邏輯，`users/{uid}/...` 個人空間）。
 
-- [ ] `[自動:test/v2-isolation-test.js]` 不帶 `?v2=1` 時：`body` 無 `v2-active` class、`dataManager` 未被 V2 patch、PDF 產生器未被 V2 patch、V2 樣式未注入、原生 `checkExistingRecord` 仍是未被取代的版本
+- [ ] `[人工]`（原自動腳本 test/v2-isolation-test.js 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）） 不帶 `?v2=1` 時：`body` 無 `v2-active` class、`dataManager` 未被 V2 patch、PDF 產生器未被 V2 patch、V2 樣式未注入、原生 `checkExistingRecord` 仍是未被取代的版本
 - [ ] `[人工]` 不帶 `?v2=1` 時完全走舊路徑：手動操作一次完整代課登記流程，行為與 V2 上線前一致
 - [ ] `[人工]` localStorage 未被污染：開發者工具檢查 localStorage 鍵值，確認 V2 未寫入舊版鍵名之外的內容、也未覆蓋舊版資料結構
 - [ ] `[人工]` `users/{uid}/...`（穩定版 master 個人空間）未被 V2 寫入：用既有帳號登入穩定版寫一筆測試資料，確認 Firestore 路徑仍是 `users/{uid}/data/...`，V2 的 `schools/inhu/...` 路徑無對應寫入
-- [ ] `[自動:test/v2-smoke-test.js]` `?v2=1` 啟用時 V2 頁籤數量（預期 3）、樣式注入、console 無 V2 相關錯誤
+- [ ] `[人工]`（原自動腳本 test/v2-smoke-test.js 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）） `?v2=1` 啟用時 V2 頁籤數量（預期 3）、樣式注入、console 無 V2 相關錯誤
 
 ---
 

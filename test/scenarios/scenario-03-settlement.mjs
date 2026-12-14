@@ -241,14 +241,5 @@ export async function run() {
         includes(html, records[0].className, '週彙整表應含班級');
     });
 
-    await suite.case('結算報表 HTML 含每位教師與其時數欄位', () => {
-        const settlement = calc.calculate(115, 9, parsed, merged, roster).slice(0, 5);
-        const html = pdf.createSettlementHTML(settlement, 115, 9);
-        includes(html, '115', '報表應含學年度');
-        for (const s of settlement) {
-            includes(html, s.teacherName, `報表應含教師 ${s.teacherName}`);
-        }
-    });
-
     return suite;
 }

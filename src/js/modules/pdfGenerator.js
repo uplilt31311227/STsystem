@@ -246,14 +246,9 @@ export class PDFGenerator {
     }
 
     /**
-     * 建立多節課單頁 HTML（左右兩聯；rightSheet 為 null 時右半留白）
+     * 左右兩聯併成一頁（橫向 A4，1123×794，中間虛線分隔）
      */
-    createMultiCoursePageHTML(leftSheet, rightSheet, scheduleData) {
-        const leftHTML = this.createMultiCourseSheetHTML(leftSheet.records, leftSheet.courses, leftSheet, scheduleData);
-        const rightHTML = rightSheet
-            ? this.createMultiCourseSheetHTML(rightSheet.records, rightSheet.courses, rightSheet, scheduleData)
-            : '';
-
+    _twoUpPageHTML(leftHTML, rightHTML) {
         return `
         <div style="
             display: flex;
@@ -270,6 +265,18 @@ export class PDFGenerator {
             </div>
         </div>
         `;
+    }
+
+    /**
+     * 建立多節課單頁 HTML（左右兩聯；rightSheet 為 null 時右半留白）
+     */
+    createMultiCoursePageHTML(leftSheet, rightSheet, scheduleData) {
+        const leftHTML = this.createMultiCourseSheetHTML(leftSheet.records, leftSheet.courses, leftSheet, scheduleData);
+        const rightHTML = rightSheet
+            ? this.createMultiCourseSheetHTML(rightSheet.records, rightSheet.courses, rightSheet, scheduleData)
+            : '';
+
+        return this._twoUpPageHTML(leftHTML, rightHTML);
     }
 
     /**
@@ -519,22 +526,7 @@ export class PDFGenerator {
         const leftHTML = this.createSheetHTML(record, leftSheet, scheduleData);
         const rightHTML = this.createSheetHTML(record, rightSheet, scheduleData);
 
-        return `
-        <div style="
-            display: flex;
-            width: 1123px;
-            height: 794px;
-            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
-            background: white;
-        ">
-            <div style="flex: 1; padding: 20px; border-right: 1px dashed #ccc;">
-                ${leftHTML}
-            </div>
-            <div style="flex: 1; padding: 20px;">
-                ${rightHTML}
-            </div>
-        </div>
-        `;
+        return this._twoUpPageHTML(leftHTML, rightHTML);
     }
 
     /**
@@ -1083,6 +1075,50 @@ export class PDFGenerator {
     }
 
     /**
+     * 週彙整單聯（半頁 551×794）共用外框：抬頭、週次、上方週課表、下方異動列表、頁尾
+     * @param {string} labelText - 右上角聯別標籤
+     * @param {{start: string, end: string}} weekRange
+     * @param {number} recordCount - 本週異動筆數
+     * @param {string} footerHTML - 頁尾區塊（各聯不同）
+     */
+    _weeklySheetHTML(labelText, weekRange, recordCount, scheduleTableHTML, listHTML, footerHTML) {
+        const weekLabel = `${this.formatMonthDay(weekRange.start)}~${this.formatMonthDay(weekRange.end)}`;
+
+        return `
+        <div style="
+            width: 551px;
+            height: 794px;
+            padding: 10px 14px;
+            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+            background: white;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+        ">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                <div style="font-size: 11px; font-weight: bold;">${this.schoolName}</div>
+                <div style="font-size: 14px; font-weight: bold; letter-spacing: 2px;">週彙整通知單</div>
+                <div style="background: #555; color: white; padding: 3px 8px; font-size: 10px; font-weight: bold; border-radius: 3px;">${labelText}</div>
+            </div>
+
+            <div style="margin-bottom: 4px; font-size: 10px;">
+                <strong>週次：</strong>${weekLabel}　共 ${recordCount} 筆異動
+            </div>
+
+            <!-- 上：週課表（自然高度，最多延伸到列表上緣）/ 下：列表（佔剩餘空間） -->
+            <div style="flex: 0 0 auto; overflow: hidden; margin-bottom: 6px;">
+                ${scheduleTableHTML}
+            </div>
+            <div style="flex: 1 1 auto; min-height: 0; overflow: hidden;">
+                ${listHTML}
+            </div>
+
+            ${footerHTML}
+        </div>
+        `;
+    }
+
+    /**
      * 老師週彙整半頁 HTML（含外層 div、寬 1123、高 ~387，可兩個拼成 A4 橫向一頁）
      * @param {string} role - 'original' | 'substitute'
      */
@@ -1141,46 +1177,15 @@ export class PDFGenerator {
             fontSize: 9,
         });
 
-        const weekLabel = `${this.formatMonthDay(weekRange.start)}~${this.formatMonthDay(weekRange.end)}`;
-
-        return `
-        <div style="
-            width: 551px;
-            height: 794px;
-            padding: 10px 14px;
-            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
-            background: white;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-        ">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <div style="font-size: 11px; font-weight: bold;">${this.schoolName}</div>
-                <div style="font-size: 14px; font-weight: bold; letter-spacing: 2px;">週彙整通知單</div>
-                <div style="background: #555; color: white; padding: 3px 8px; font-size: 10px; font-weight: bold; border-radius: 3px;">${sheetLabel}</div>
-            </div>
-
-            <div style="margin-bottom: 4px; font-size: 10px;">
-                <strong>週次：</strong>${weekLabel}　共 ${records.length} 筆異動
-            </div>
-
-            <!-- 上：週課表（自然高度，最多延伸到列表上緣）/ 下：列表（佔剩餘空間） -->
-            <div style="flex: 0 0 auto; overflow: hidden; margin-bottom: 6px;">
-                ${scheduleTableHTML}
-            </div>
-            <div style="flex: 1 1 auto; min-height: 0; overflow: hidden;">
-                ${listHTML}
-            </div>
-
-            <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 4px; font-size: 9px;">
+        const footerHTML = `<div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 4px; font-size: 9px;">
                 <div>${isOriginal ? '原任課' : '代課'}教師：${teacherName}</div>
                 <div style="display: flex; gap: 18px;">
                     <div>教務處：__________</div>
                     <div style="color:#666;">列印日期：${printDate}</div>
                 </div>
-            </div>
-        </div>
-        `;
+            </div>`;
+
+        return this._weeklySheetHTML(sheetLabel, weekRange, records.length, scheduleTableHTML, listHTML, footerHTML);
     }
 
     /**
@@ -1229,47 +1234,16 @@ export class PDFGenerator {
             fontSize: 9,
         });
 
-        const weekLabel = `${this.formatMonthDay(weekRange.start)}~${this.formatMonthDay(weekRange.end)}`;
-
-        return `
-        <div style="
-            width: 551px;
-            height: 794px;
-            padding: 10px 14px;
-            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
-            background: white;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-        ">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <div style="font-size: 11px; font-weight: bold;">${this.schoolName}</div>
-                <div style="font-size: 14px; font-weight: bold; letter-spacing: 2px;">週彙整通知單</div>
-                <div style="background: #555; color: white; padding: 3px 8px; font-size: 10px; font-weight: bold; border-radius: 3px;">${className} 班級聯</div>
-            </div>
-
-            <div style="margin-bottom: 4px; font-size: 10px;">
-                <strong>週次：</strong>${weekLabel}　共 ${records.length} 筆異動
-            </div>
-
-            <!-- 上：週課表（自然高度，最多延伸到列表上緣）/ 下：列表（佔剩餘空間） -->
-            <div style="flex: 0 0 auto; overflow: hidden; margin-bottom: 6px;">
-                ${scheduleTableHTML}
-            </div>
-            <div style="flex: 1 1 auto; min-height: 0; overflow: hidden;">
-                ${listHTML}
-            </div>
-
-            <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 4px; font-size: 9px;">
+        const footerHTML = `<div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 4px; font-size: 9px;">
                 <div>班級：${className}</div>
                 <div style="display: flex; gap: 18px;">
                     <div>導師：__________</div>
                     <div>教務處：__________</div>
                     <div style="color:#666;">列印日期：${printDate}</div>
                 </div>
-            </div>
-        </div>
-        `;
+            </div>`;
+
+        return this._weeklySheetHTML(`${className} 班級聯`, weekRange, records.length, scheduleTableHTML, listHTML, footerHTML);
     }
 
     /**
@@ -1623,6 +1597,27 @@ export class PDFGenerator {
     }
 
     /**
+     * 調課半頁（551×794）共用的外框開頭與抬頭列；呼叫端接續自己的內容與收尾 </div>
+     */
+    _swapSheetHeadHTML(labelText) {
+        return `<div style="
+            width: 551px;
+            height: 794px;
+            padding: 16px 18px;
+            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+            background: white;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+        ">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+                <div style="font-size: 11px; font-weight: bold;">${this.schoolName}</div>
+                <div style="font-size: 16px; font-weight: bold; letter-spacing: 2px;">調課通知單</div>
+                <div style="background: #555; color: white; padding: 3px 8px; font-size: 10px; font-weight: bold; border-radius: 3px;">${labelText}</div>
+            </div>`;
+    }
+
+    /**
      * 教師聯（半頁 551×794）：只列這位教師自己的「原本 → 改為」
      */
     createSwapTeacherSheetHTML(teacher, moves) {
@@ -1636,21 +1631,7 @@ export class PDFGenerator {
             </tr>`).join('');
 
         return `
-        <div style="
-            width: 551px;
-            height: 794px;
-            padding: 16px 18px;
-            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
-            background: white;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-        ">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
-                <div style="font-size: 11px; font-weight: bold;">${this.schoolName}</div>
-                <div style="font-size: 16px; font-weight: bold; letter-spacing: 2px;">調課通知單</div>
-                <div style="background: #555; color: white; padding: 3px 8px; font-size: 10px; font-weight: bold; border-radius: 3px;">${teacher}老師 教師聯</div>
-            </div>
+        ${this._swapSheetHeadHTML(`${teacher}老師 教師聯`)}
             <div style="font-size: 12px; margin-bottom: 8px;">${teacher} 老師您好，您的課程異動如下，請依「改為」時段上課：</div>
             <table style="width: 100%; border-collapse: collapse;">
                 <thead><tr style="background: #333; color: white;">
@@ -1685,21 +1666,7 @@ export class PDFGenerator {
             .join('');
 
         return `
-        <div style="
-            width: 551px;
-            height: 794px;
-            padding: 16px 18px;
-            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
-            background: white;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-        ">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
-                <div style="font-size: 11px; font-weight: bold;">${this.schoolName}</div>
-                <div style="font-size: 16px; font-weight: bold; letter-spacing: 2px;">調課通知單</div>
-                <div style="background: #555; color: white; padding: 3px 8px; font-size: 10px; font-weight: bold; border-radius: 3px;">${className} 班級聯</div>
-            </div>
+        ${this._swapSheetHeadHTML(`${className} 班級聯`)}
             <div style="font-size: 12px; margin-bottom: 6px;">劃線為原課程，粗體為調課後課程。</div>
             ${tablesHTML}
             <div style="flex: 1;"></div>
@@ -1993,78 +1960,5 @@ export class PDFGenerator {
         } finally {
             document.body.removeChild(container);
         }
-    }
-
-    /**
-     * 建立結算表 HTML
-     */
-    createSettlementHTML(settlementData, year, month) {
-        let tableRows = settlementData.map(row => `
-            <tr>
-                <td style="padding: 8px; border: 1px solid #ddd;">${escapeHtml(row.teacherName)}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${row.weeklyHours}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${row.originalHours}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; color: #16a34a;">${row.substituteHours > 0 ? '+' + row.substituteHours : '-'}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; color: #dc2626;">${row.substitutedHours > 0 ? '-' + row.substitutedHours : '-'}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; font-weight: bold;">${row.actualHours}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${row.overtimeHours}</td>
-            </tr>
-        `).join('');
-
-        // 合計
-        const totals = settlementData.reduce((acc, row) => ({
-            weekly: acc.weekly + row.weeklyHours,
-            original: acc.original + row.originalHours,
-            substitute: acc.substitute + row.substituteHours,
-            substituted: acc.substituted + row.substitutedHours,
-            actual: acc.actual + row.actualHours,
-            overtime: acc.overtime + row.overtimeHours
-        }), { weekly: 0, original: 0, substitute: 0, substituted: 0, actual: 0, overtime: 0 });
-
-        tableRows += `
-            <tr style="background: #f5f5f5; font-weight: bold;">
-                <td style="padding: 8px; border: 1px solid #ddd;">合計</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${totals.weekly}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${totals.original}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; color: #16a34a;">+${totals.substitute}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; color: #dc2626;">-${totals.substituted}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${totals.actual}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${totals.overtime}</td>
-            </tr>
-        `;
-
-        return `
-        <div style="
-            font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
-            padding: 30px;
-            background: white;
-        ">
-            <h1 style="text-align: center; font-size: 22px; margin-bottom: 20px; color: #2563eb;">
-                ${year} 學年度 ${month} 月 教師授課時數結算表
-            </h1>
-
-            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-                <thead>
-                    <tr style="background: #2563eb; color: white;">
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">教師姓名</th>
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">每週節數</th>
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">原定授課時數</th>
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">代課增加</th>
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">被代課減少</th>
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">實際授課時數</th>
-                        <th style="padding: 10px; border: 1px solid #1d4ed8;">超鐘點時數</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${tableRows}
-                </tbody>
-            </table>
-
-            <p style="margin-top: 20px; font-size: 11px; color: #666;">
-                列印時間：${new Date().toLocaleString('zh-TW')} |
-                計算基準：每週基本授課 20 節，每月以 4 週計算
-            </p>
-        </div>
-        `;
     }
 }

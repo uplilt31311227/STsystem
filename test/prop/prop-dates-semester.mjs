@@ -5,6 +5,7 @@
  *   [本地日期]  取日期改用本地時區（台灣清晨預設日期偏一天；UTC 與本地混用）
  *   [學期歸屬]  紀錄學期歸屬依日期推算（前端側：dateToSemesterId 與 rules 同式）
  *   [查詢日期]  查詢日期比較（斜線／連字號、補零不一致時範圍錯誤）
+ *   [學年度換算]  學年度換算（8 月起跳；getCurrentAcademicYear）
  *
  * [本地日期] 以子行程在 5 個時區各跑一次（Node 不能在行程內切 TZ；子行程首行斷言 TZ 生效）。
  * 通過只代表「已測試未見失敗案例」；[學期歸屬] 的逐日掃描是對指定日域的全列舉。
@@ -266,5 +267,36 @@ runProp('[查詢日期] P3 teacherFilter：每筆命中原任或代課教師，�
         return got.length === want.length && got.every((r) => r.originalTeacher === t || r.substituteTeacher === t)
             && want.every((r) => got.includes(r));
     }));
+
+// ═══════════════ [學年度換算]：學年度換算（getCurrentAcademicYear）═══════════════
+// oracle 自行用西元年月推算，不呼叫被測函式；以本地時間建構 Date（行程 TZ 已固定 Asia/Taipei）。
+const rocAcademicYear = (y, m) => (m >= 8 ? y - 1911 : y - 1912);
+const ymdParts = (s) => s.split('-').map(Number);
+
+runProp('[學年度換算] P1 學年度＝民國年（8 月起跳），與一天中的時刻無關',
+    fc.property(realDateArb, fc.integer({ min: 0, max: 23 }), fc.integer({ min: 0, max: 59 }), (s, h, mi) => {
+        const [y, m, d] = ymdParts(s);
+        return sem.getCurrentAcademicYear(new Date(y, m - 1, d, h, mi, 30)) === rocAcademicYear(y, m);
+    }));
+
+runProp('[學年度換算] P2 與 dateToSemesterId 的學年度一致（有效域內）',
+    fc.property(fc.integer({ min: 0, max: Math.round((Date.UTC(2900, 6, 31) - Date.UTC(1921, 7, 1)) / DAY) }), (n) => {
+        const s = utcStr(Date.UTC(1921, 7, 1) + n * DAY);
+        const [y, m, d] = ymdParts(s);
+        return sem.getCurrentAcademicYear(new Date(y, m - 1, d, 12)) === sem.parseSemesterId(sem.dateToSemesterId(s)).rocYear;
+    }));
+
+runProp('[學年度換算] P3 同一學年度內不降、跨 8 月 1 日剛好加 1',
+    fc.property(fc.integer({ min: 1950, max: 2090 }), (y) => {
+        const a = (yy, mm, dd) => sem.getCurrentAcademicYear(new Date(yy, mm - 1, dd, 12));
+        return a(y, 7, 31) === y - 1912 && a(y, 8, 1) === y - 1911 && a(y, 8, 1) - a(y, 7, 31) === 1
+            && a(y, 12, 31) === a(y, 8, 1) && a(y + 1, 1, 1) === a(y, 8, 1) && a(y + 1, 7, 31) === a(y, 8, 1);
+    }));
+
+runProp('[學年度換算] 手算例子（學年度邊界）', fc.property(fc.constant(0), () =>
+    sem.getCurrentAcademicYear(new Date(2026, 6, 31, 23, 59, 59)) === 114
+    && sem.getCurrentAcademicYear(new Date(2026, 7, 1, 0, 0, 0)) === 115
+    && sem.getCurrentAcademicYear(new Date(2027, 0, 1)) === 115
+    && sem.getCurrentAcademicYear(new Date(2026, 1, 28)) === 114), { numRuns: 1 });
 
 finish();

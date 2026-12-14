@@ -55,11 +55,6 @@ export function isApprover() {
     return APPROVER_ROLES.includes(currentIdentity?.role);
 }
 
-/** 一般教師（純 teacher，不含 approver） */
-export function isPureTeacher() {
-    return currentIdentity?.role === ROLES.TEACHER;
-}
-
 /**
  * 相容 alias：v2 alpha 期的 isAdmin 對應到新的 isApprover。
  * 既有呼叫點（v2-app.js、pendingRequestService、authGuardV2）不必同步改。
@@ -116,22 +111,6 @@ export function canCancelRequest(request) {
     if (!currentIdentity || !request) return false;
     if (isApprover()) return true;
     return request.initiatedBy === currentIdentity.teacherId;
-}
-
-export function canEditRecord(_record) {
-    return isApprover();
-}
-
-export function canDeleteRecord(_record) {
-    return isApprover();
-}
-
-export function canViewAllRecords() {
-    return isApprover();
-}
-
-export function canViewAllLogs() {
-    return isApprover();
 }
 
 /**

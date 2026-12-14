@@ -6,6 +6,7 @@
  *   [HTML跳脫]  前端輸出全面跳脫、文件 ID 不被資料欄位覆蓋、檔名非法字元
  *   [XSS封堵]  封堵前端 XSS（同 [HTML跳脫] 的 escapeHtml／htmlRows 性質）
  *   [案件文字]  案件文字欄位長度與字元限制（前端預檢與 firestore.rules hasSafeCaseText 一致）
+ *   [檔名校名]  課表檔名擷取學校名稱（extractSchoolNameFromFileName）
  *
  * 通過只代表「已測試未見失敗案例」，不代表已證明。
  * 執行：node test/prop/prop-escaping-parser.mjs
@@ -17,6 +18,7 @@ import { fc, runProp, runPropAsync, finish } from '../helpers/prop-harness.mjs';
 import { escapeHtml, unescapeHtml, escapeDeep, safeUrl, safeFileName } from '../../src/js/modules/htmlEscape.js';
 import * as rows from '../../src/js/modules/v2/htmlRows.js';
 import { checkBatchWithdrawable, rollbackBatchRequests } from '../../src/js/modules/v2/batchDependency.js';
+import { extractSchoolNameFromFileName } from '../../src/js/modules/schoolName.js';
 import { assertRuleSafeCaseText, caseTextString, CASE_TEXT_MAX_LENGTH } from '../../src/js/modules/v2/caseTextRule.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -360,5 +362,66 @@ runProp('[案件文字] 長度邊界：填充字元數在上限附近、並搭�
 runProp('[案件文字] 手算例子', fc.property(fc.constant(0), () =>
     frontAccept({ className: '701' }) && !frontAccept({ className: '7"1' }) && !frontAccept({ className: 'x'.repeat(1001) })
     && !frontAccept({ className: { a: 1 } }) && frontAccept({ batchSize: 3, isMultiSwap: true }) && !frontAccept({ subject: '<b>' })), { numRuns: 1 });
+
+// ═══════════════ [檔名校名]：課表檔名擷取學校名稱 ═══════════════
+// 產生器只用不含學校關鍵字、不含分隔符號的字（天干），oracle 因此可自行組出「應得的學校名稱」。
+const SCHOOL_KW = ['國民中學', '國民小學', '國中', '國小', '中學', '高中', '高職'];
+const nameBaseArb = fc.array(fc.constantFrom(...'甲乙丙丁戊己庚辛壬癸'.split('')), { minLength: 1, maxLength: 4 }).map((a) => a.join(''));
+const schoolArb = fc.tuple(fc.constantFrom('', '縣立', '市立', '私立', '國立'), nameBaseArb, fc.constantFrom(...SCHOOL_KW))
+    .map(([p, b, k]) => p + b + k);
+const extArb = fc.constantFrom('.xls', '.xlsx', '.csv', '.XLS', '.XlsX', '.CSV');
+const sepArb = fc.constantFrom('-', '_', ' ', '--', '_ ');
+const yearArb = fc.integer({ min: 100, max: 130 }).map((n) => `${n}學年度`);
+const stampArb = fc.integer({ min: 0, max: 99999999 }).map((n) => String(n).padStart(8, '0'));
+
+runProp('[檔名校名] P1 「學年度-學校-課表-時間」格式：取回學校名稱（含各種副檔名大小寫與分隔符號）',
+    fc.property(yearArb, schoolArb, stampArb, sepArb, sepArb, extArb, (y, school, t, s1, s2, ext) =>
+        extractSchoolNameFromFileName(`${y}${s1}${school}${s2}課表${s2}${t}${ext}`) === school));
+
+runProp('[檔名校名] P2 學校名稱在檔名最前或最後、緊接副檔名時，副檔名不得混進結果',
+    fc.property(schoolArb, extArb, sepArb, fc.boolean(), (school, ext, sep, front) =>
+        extractSchoolNameFromFileName(front ? `${school}${sep}課表${ext}` : `課表${sep}${school}${ext}`) === school));
+
+runProp('[檔名校名] P3 七個學校關鍵字各自都能辨識（不漏關鍵字）',
+    fc.property(fc.constantFrom(...SCHOOL_KW), nameBaseArb, extArb, (k, b, ext) =>
+        extractSchoolNameFromFileName(`課表_${b}${k}${ext}`) === b + k));
+
+runProp('[檔名校名] P4 檔名完全不含學校關鍵字 ⇒ 空字串',
+    fc.property(yearArb, nameBaseArb, stampArb, sepArb, extArb, (y, b, t, sep, ext) =>
+        extractSchoolNameFromFileName(`${y}${sep}${b}${sep}課表${sep}${t}${ext}`) === ''));
+
+runProp('[檔名校名] P5 任意字串：結果必為「去副檔名後檔名」的子字串、無前後空白；非空時必含學校關鍵字',
+    fc.property(fc.string({ maxLength: 40 }), (name) => {
+        const r = extractSchoolNameFromFileName(name);
+        const base = name.replace(/\.(xls|xlsx|csv)$/i, '');
+        return base.includes(r) && r === r.trim() && (r === '' || SCHOOL_KW.some((k) => r.includes(k)));
+    }));
+
+// 多校名檔名：第一個含學校關鍵字的分段勝出。第一段是「國小」、第二段是其他關鍵字時，
+// 若清單少了「國小」，回傳值會變成第二段（迴圈判斷不能被後備 regex 蓋過去）。
+const otherKwArb = fc.constantFrom('國民中學', '國中', '中學', '高中', '高職');
+runProp('[檔名校名] P6 檔名含兩個學校名（第一段為國小）：取第一個學校，不被第二段搶走',
+    fc.property(fc.constantFrom('', '縣立', '市立', '私立', '國立'), nameBaseArb, nameBaseArb, otherKwArb, sepArb, extArb,
+        (p, b1, b2, k2, sep, ext) =>
+            extractSchoolNameFromFileName(`${p}${b1}國小${sep}${b2}${k2}${ext}`) === p + b1 + '國小'));
+
+// 學校名稱後面緊接非關鍵字的字（附幼、分校…）：分段本身含關鍵字就整段回傳；
+// 若迴圈改成只認「以關鍵字開頭」，會落到後備 regex 而被截在關鍵字處。
+runProp('[檔名校名] P7 學校名稱後接附設單位（附幼、分校）：整段原樣回傳',
+    fc.property(schoolArb, fc.constantFrom('附幼', '分校', '附設幼兒園'), sepArb, extArb,
+        (school, tail, sep, ext) =>
+            extractSchoolNameFromFileName(`${school}${tail}${sep}課表${ext}`) === school + tail));
+
+runProp('[檔名校名] 多校名與附設單位手算例子', fc.property(fc.constant(0), () =>
+    extractSchoolNameFromFileName('甲國小-乙國中.xls') === '甲國小'
+    && extractSchoolNameFromFileName('甲國小附幼.xls') === '甲國小附幼'
+    && extractSchoolNameFromFileName('甲國小-國中課表.xls') === '甲國小'), { numRuns: 1 });
+
+runProp('[檔名校名] 手算例子（四種常見檔名格式）', fc.property(fc.constant(0), () =>
+    extractSchoolNameFromFileName('114學年度-縣立測試國中-課表-20260311161643.xlsx') === '縣立測試國中'
+    && extractSchoolNameFromFileName('XX國中_課表.xls') === 'XX國中'
+    && extractSchoolNameFromFileName('XX國民中學_課表.csv') === 'XX國民中學'
+    && extractSchoolNameFromFileName('課表_XX國中') === 'XX國中'
+    && extractSchoolNameFromFileName('課表.xlsx') === ''), { numRuns: 1 });
 
 finish();

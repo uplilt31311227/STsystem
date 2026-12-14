@@ -253,14 +253,6 @@ export async function findTeacherByEmail(email) {
     return teachers.find(t => (t.email || '').toLowerCase().trim() === normalized) || null;
 }
 
-export async function findTeacherByName(name) {
-    if (!name) return null;
-    const teachers = await listTeachers();
-    // P6：同名教師不再默默取第一筆——有多位同名時回傳 null，呼叫端須改用 teacherId 或讓使用者明確選擇
-    const hits = teachers.filter(t => t.name === name);
-    return hits.length === 1 ? hits[0] : null;
-}
-
 /* ===== Email Index（首登 email → teacherId 配對，Stage 0 §3.4a） =====
  * schools/{schoolId}/emailIndex/{emailKey}：emailKey = 教師登入 email 小寫。
  * 文件只有 { teacherId }，不含姓名等個資。規則只開放 get（查自己那一份），不開放 list，
@@ -1101,37 +1093,6 @@ export async function getRecordsLockSeq() {
     return snap.exists() ? (Number(snap.data()?.seq) || 0) : 0;
 }
 
-export async function updateSubstituteRecord(recordId, patch) {
-    const fs  = await getV2Firestore();
-    const ref = fs.doc(fs.db, SCHEMA_PATHS.substituteDoc(recordId));
-    const now = new Date().toISOString();
-
-    // Stage 2（§6.1）：semesterId 建立後不可變（規則層鎖 update 的 semesterId 需與現值相同）。
-    // 防禦性清掉 patch 內可能誤帶的 semesterId，避免呼叫端不慎傳入時被規則擋下整筆更新——
-    // 目前沒有任何呼叫端會這麼做，這裡純屬防禦。
-    const cleanPatch = { ...patch };
-    delete cleanPatch.semesterId;
-
-    // allowedTeacherIds 傳 null：只有 patch 片段、資訊不足以重算完整當事人清單，
-    // 也不該重算——ACL 應維持建立時的當事人清單，merge:true 只更新敏感文字欄位本身。
-    const { publicPart, privatePart, hasSensitive } = splitSensitive(cleanPatch, null);
-
-    if (hasSensitive) {
-        const detailRef = fs.doc(fs.db, SCHEMA_PATHS.substituteDetailDoc(recordId));
-        await fs.setDoc(detailRef, privatePart, { merge: true });
-    }
-    await fs.updateDoc(ref, { ...publicPart, updatedAt: now });
-
-    const updated = await getSubstituteRecord(recordId);
-    return hasSensitive ? { ...updated, ...privatePart } : updated;
-}
-
-export async function deleteSubstituteRecord(recordId) {
-    const fs  = await getV2Firestore();
-    const ref = fs.doc(fs.db, SCHEMA_PATHS.substituteDoc(recordId));
-    await fs.deleteDoc(ref);
-}
-
 /**
  * 刪除紀錄的私有明細子文件（假別／事由）。批次清除（如「清除所有資料」）需在刪除父文件
  * 前先呼叫，避免留下無父文件可依附的孤兒 private/detail。文件不存在時 deleteDoc 為 no-op，
@@ -1458,19 +1419,6 @@ export async function updatePendingRequest(reqId, patch) {
     return getPendingRequest(reqId);
 }
 
-export async function deletePendingRequest(reqId) {
-    const fs  = await getV2Firestore();
-    const ref = fs.doc(fs.db, SCHEMA_PATHS.pendingDoc(reqId));
-    await fs.deleteDoc(ref);
-}
-
-/** 刪除請求的私有明細子文件。行為與 deleteSubstituteRecordDetail 相同，見該處註解。 */
-export async function deletePendingRequestDetail(reqId) {
-    const fs  = await getV2Firestore();
-    const ref = fs.doc(fs.db, SCHEMA_PATHS.pendingDetailDoc(reqId));
-    await fs.deleteDoc(ref);
-}
-
 /**
  * 批次刪除多筆待審請求（含各自的 private/detail 子文件），供「清除所有資料」使用。
  * 行為與 deleteSubstituteRecordsBatch 相同，見該處註解（含輕9 的分塊方式修正）。
@@ -1769,17 +1717,5 @@ export async function subscribeSchedule(semesterId, callback, onError) {
             }
         }
         callback(null);
-    }, onError);
-}
-
-// Stage 1（§5.4）：此函式起 bootstrap 已不再呼叫（v2-app.js 改為進入「操作日誌」頁籤才用
-// 既有的 listLogs() 一次性讀取，見 renderLogsTab）——常駐 onSnapshot 對低頻查閱的稽核資訊
-// 不划算。保留此函式（未來若真的需要日誌頁即時推播可重新啟用），預設 limit 同步降到 50。
-export async function subscribeOperationLogs(callback, { limit: lim = DEFAULT_PAGE_SIZE } = {}, onError) {
-    const fs  = await getV2Firestore();
-    const col = fs.collection(fs.db, SCHEMA_PATHS.logsCol());
-    const q   = fs.query(col, fs.orderBy('timestamp', 'desc'), fs.limit(lim));
-    return fs.onSnapshot(q, (snap) => {
-        callback(snap.docs.map(d => ({ ...d.data(), logId: d.id })));
     }, onError);
 }

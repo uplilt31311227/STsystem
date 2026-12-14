@@ -672,12 +672,4 @@ export class RecommendationEngine {
 
         return normalized;
     }
-
-    /**
-     * 更新評分權重
-     * @param {Object} newWeights - 新的權重設定
-     */
-    setWeights(newWeights) {
-        this.weights = { ...this.weights, ...newWeights };
-    }
 }

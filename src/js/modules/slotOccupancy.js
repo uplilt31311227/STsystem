@@ -213,7 +213,19 @@ export function applySwapsToSchedule(scheduleData, records, date) {
     return base;
 }
 
-/** 有效課表中某教師的課（單日檢視用）。 */
-export function teacherCoursesOnDate(effectiveSchedule, teacherName, weekday) {
-    return (effectiveSchedule || []).filter(c => sameName(c.teacher, teacherName) && c.weekday === weekday);
+/**
+ * 多重調課批次涉及的「日期 → 節次集合」：每筆調課的時段 A（dateA／periodA）與時段 B（dateB／periodB）
+ * 都收進來；批次衝突檢查只需檢查這些節次。Map 與 Set 皆依批次出現順序建立（不排序、不改輸入）。
+ * @param {Array<{dateA: string, periodA: string, dateB: string, periodB: string}>} swapBatch
+ * @returns {Map<string, Set<string>>}
+ */
+export function collectAffectedSwapSlots(swapBatch) {
+    const affectedSlots = new Map();
+    swapBatch.forEach(swap => {
+        if (!affectedSlots.has(swap.dateA)) affectedSlots.set(swap.dateA, new Set());
+        affectedSlots.get(swap.dateA).add(swap.periodA);
+        if (!affectedSlots.has(swap.dateB)) affectedSlots.set(swap.dateB, new Set());
+        affectedSlots.get(swap.dateB).add(swap.periodB);
+    });
+    return affectedSlots;
 }

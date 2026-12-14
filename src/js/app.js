@@ -24,11 +24,13 @@ import {
 import { buildImportPreviewModel, truncateList } from './modules/scheduleImportPreview.js';
 import { openRichDialog, rdText, rdHeading, rdList, rdNotice, rdTable } from './modules/richDialog.js';
 import { ScheduleParser } from './modules/scheduleParser.js';
+import { getCurrentAcademicYear as academicYearOf } from './modules/v2/semesterUtils.js';
+import { extractSchoolNameFromFileName as extractSchoolName } from './modules/schoolName.js';
 import { RecommendationEngine, findSwapDateConflict, pendingTag } from './modules/recommendationEngine.js';
 import { withBusyButton } from './modules/busyGuard.js';
 import { watchStaticModals } from './modules/modalA11y.js';
 import { findScheduleImpact, describeImpactItem } from './modules/scheduleImpact.js';
-import { findClassSlotConflict, describeClassSlotConflict, describeExistingRecord, applySwapsToSchedule, isEstablishedRecord } from './modules/slotOccupancy.js';
+import { findClassSlotConflict, describeClassSlotConflict, describeExistingRecord, applySwapsToSchedule, isEstablishedRecord, collectAffectedSwapSlots } from './modules/slotOccupancy.js';
 import { PDFGenerator } from './modules/pdfGenerator.js';
 import { SettlementCalculator } from './modules/settlementCalculator.js';
 import { importWeeksFromCalendar, calendarErrorMessage } from './modules/schoolCalendar.js';
@@ -611,36 +613,6 @@ class SubstituteTeacherApp {
         modal?.classList.add('hidden');
         this.pendingMergeData = null;
         this.enableRealtimeSyncAndListen();
-    }
-
-    /**
-     * 顯示同步衝突對話框
-     */
-    showSyncConflictModal(localData, cloudData) {
-        const modal = document.getElementById('sync-conflict-modal');
-
-        // 更新本機資料摘要
-        document.getElementById('local-record-count').textContent =
-            localData?.substituteRecords?.length || 0;
-        document.getElementById('local-last-modified').textContent =
-            localData?.lastModified ? new Date(localData.lastModified).toLocaleString('zh-TW') : '-';
-
-        // 更新雲端資料摘要
-        document.getElementById('cloud-record-count').textContent =
-            cloudData?.substituteRecords?.length || 0;
-        document.getElementById('cloud-last-modified').textContent =
-            cloudData?.lastModified ? new Date(cloudData.lastModified).toLocaleString('zh-TW') : '-';
-
-        // 儲存資料供後續使用
-        this.pendingSyncData = { localData, cloudData };
-
-        // 重置選擇狀態
-        document.querySelectorAll('.conflict-option').forEach(opt => {
-            opt.classList.remove('selected');
-        });
-        document.getElementById('confirm-sync-choice-btn').disabled = true;
-
-        modal?.classList.remove('hidden');
     }
 
     /**
@@ -1281,40 +1253,7 @@ ${lines.join(NL)}${more}
      * @returns {string} 學校名稱
      */
     extractSchoolNameFromFileName(fileName) {
-        // 移除副檔名
-        const nameWithoutExt = fileName.replace(/\.(xls|xlsx|csv)$/i, '');
-
-        // 常見的檔名格式：
-        // 1. "114學年度-縣立測試國中-課表-20260311161643"
-        // 2. "XX國中_課表" 或 "XX國中-課表"
-        // 3. "XX國民中學_課表"
-        // 4. "課表_XX國中"
-
-        // 學校關鍵字（優先順序：完整名稱 > 簡稱）
-        const schoolKeywords = ['國民中學', '國民小學', '國中', '國小', '中學', '高中', '高職'];
-
-        // 用常見分隔符號分割
-        const parts = nameWithoutExt.split(/[-_\s]+/);
-
-        // 遍歷每個部分，找出包含學校關鍵字的部分
-        for (const part of parts) {
-            for (const keyword of schoolKeywords) {
-                if (part.includes(keyword)) {
-                    // 找到包含學校關鍵字的部分，直接返回
-                    return part.trim();
-                }
-            }
-        }
-
-        // 如果分割後找不到，嘗試用正則表達式從整個檔名中擷取
-        // 匹配模式：[縣市立/私立等前綴] + 學校名稱 + 學校類型關鍵字
-        const match = nameWithoutExt.match(/((?:縣立|市立|私立|國立)?[^\-_\s]*(?:國民中學|國民小學|國中|國小|中學|高中|高職))/);
-        if (match) {
-            return match[1].trim();
-        }
-
-        // 無法識別，返回空字串
-        return '';
+        return extractSchoolName(fileName);
     }
 
     /**
@@ -2385,29 +2324,6 @@ ${lines.join(NL)}${more}
             </p>
         `;
         swapPreview.classList.remove('hidden');
-    }
-
-    /**
-     * 當選擇教師時觸發
-     */
-    onTeacherSelected(teacherName) {
-        if (!teacherName) {
-            document.getElementById('original-schedule').classList.add('hidden');
-            return;
-        }
-
-        const date = document.getElementById('sub-date').value;
-        if (!date) {
-            this.showToast('請先選擇調課日期', 'warning');
-            return;
-        }
-
-        // 取得該教師的週課表
-        const weekSchedule = this.dataManager.getTeacherWeekSchedule(teacherName);
-
-        // 顯示週課表
-        this.renderTeacherSchedule(weekSchedule, teacherName);
-        document.getElementById('original-schedule').classList.remove('hidden');
     }
 
     /**
@@ -3492,30 +3408,6 @@ ${lines.join(NL)}${more}
     }
 
     /**
-     * 選擇課程後清空日期，強制用戶手動選取
-     */
-    clearDateAndPrompt() {
-        if (!this.selectedCourse) return;
-
-        const courseWeekday = this.selectedCourse.weekday;
-        const currentDate = document.getElementById('sub-date').value;
-
-        // 如果當前日期已符合課程星期，則不清空
-        if (currentDate && this.validateDateWeekday(currentDate, courseWeekday)) {
-            // 隱藏任何警告
-            const warning = document.getElementById('date-weekday-warning');
-            if (warning) warning.style.display = 'none';
-            return;
-        }
-
-        // 清空日期欄位
-        document.getElementById('sub-date').value = '';
-
-        // 顯示必須選擇對應星期的提示
-        this.showDateSelectionPrompt(courseWeekday);
-    }
-
-    /**
      * 顯示日期已調整的提示
      */
     showDateAdjustmentHint(weekday, newDate) {
@@ -3546,58 +3438,6 @@ ${lines.join(NL)}${more}
         hint.style.marginTop = '8px';
         hint.innerHTML = `📅 請選擇「<strong>${esc(weekday)}</strong>」的日期`;
         hint.style.display = 'block';
-    }
-
-    /**
-     * 當日期變更時觸發，即時驗證日期與星期是否相符
-     */
-    onDateChanged() {
-        if (!this.selectedCourse) return;
-
-        const date = document.getElementById('sub-date').value;
-        if (!date) return;
-
-        const courseWeekday = this.selectedCourse.weekday;
-        const dateWeekday = this.getDateWeekday(date);
-
-        // 取得或建立警告元素
-        let warning = document.getElementById('date-weekday-warning');
-        if (!warning) {
-            warning = document.createElement('p');
-            warning.id = 'date-weekday-warning';
-            warning.className = 'hint';
-            warning.style.color = '#dc2626';
-            warning.style.fontWeight = 'bold';
-            warning.style.backgroundColor = '#fef2f2';
-            warning.style.padding = '8px';
-            warning.style.borderRadius = '4px';
-            warning.style.marginTop = '8px';
-            const dateInput = document.getElementById('sub-date');
-            dateInput.parentNode.appendChild(warning);
-        }
-
-        // 隱藏選擇提示
-        const hint = document.getElementById('date-adjustment-hint');
-
-        if (dateWeekday !== courseWeekday) {
-            const formattedDate = parseLocalDate(date).toLocaleDateString('zh-TW', {
-                year: 'numeric', month: 'long', day: 'numeric'
-            });
-            warning.innerHTML = `⚠️ 日期不符：${esc(formattedDate)} 是「${esc(dateWeekday)}」，但課程是「${esc(courseWeekday)}」的課`;
-            warning.style.display = 'block';
-            if (hint) hint.style.display = 'none';
-        } else {
-            warning.style.display = 'none';
-            // 日期正確，隱藏提示並顯示確認訊息
-            if (hint) {
-                const formattedDate = parseLocalDate(date).toLocaleDateString('zh-TW', {
-                    year: 'numeric', month: 'long', day: 'numeric'
-                });
-                hint.innerHTML = `✅ ${esc(formattedDate)}（${esc(courseWeekday)}）`;
-                hint.style.color = '#16a34a';
-                hint.style.backgroundColor = '#f0fdf4';
-            }
-        }
     }
 
     /**
@@ -3909,13 +3749,7 @@ ${lines.join(NL)}${more}
         });
 
         // 收集所有受影響的 date+period 組合（僅檢查調課涉及的節次）
-        const affectedSlots = new Map();
-        this.swapBatch.forEach(swap => {
-            if (!affectedSlots.has(swap.dateA)) affectedSlots.set(swap.dateA, new Set());
-            affectedSlots.get(swap.dateA).add(swap.periodA);
-            if (!affectedSlots.has(swap.dateB)) affectedSlots.set(swap.dateB, new Set());
-            affectedSlots.get(swap.dateB).add(swap.periodB);
-        });
+        const affectedSlots = collectAffectedSwapSlots(this.swapBatch);
 
         // 對每個受影響的日期+節次，檢查教師是否重複
         for (const [date, affectedPeriods] of affectedSlots) {
@@ -4723,15 +4557,9 @@ ${lines.join(NL)}${more}
         }
     }
 
-    /**
-     * 取得指定日期所屬的學年度（民國）。
-     * 台灣學年度自 8 月起跳：8 月～翌年 7 月同屬一個學年度。
-     * 例：2026-07-31 → 民國 115 年 7 月，7 < 8，屬 114 學年度；
-     *     2026-08-01 → 民國 115 年 8 月，屬 115 學年度。
-     */
+    /** 取得指定日期所屬的學年度（民國）；規則見 semesterUtils.getCurrentAcademicYear。 */
     getCurrentAcademicYear(date = new Date()) {
-        const rocYear = date.getFullYear() - 1911;
-        return (date.getMonth() + 1) >= 8 ? rocYear : rocYear - 1;
+        return academicYearOf(date);
     }
 
     /**
@@ -6119,25 +5947,6 @@ ${lines.join(NL)}${more}
                 console.error('雲端同步失敗:', error);
             });
         }
-    }
-
-    /**
-     * 手動儲存資料（按鈕觸發）
-     */
-    saveDataManually() {
-        this.saveDataToStorage();
-
-        const statusDiv = document.getElementById('save-status');
-        statusDiv.classList.remove('hidden', 'error');
-        statusDiv.classList.add('success');
-
-        const syncText = isSignedIn() ? '（已同步到雲端）' : '';
-        statusDiv.textContent = '✓ 資料已儲存' + syncText + '（' + new Date().toLocaleTimeString() + '）';
-
-        // 3 秒後隱藏提示
-        setTimeout(() => {
-            statusDiv.classList.add('hidden');
-        }, 3000);
     }
 
     /**

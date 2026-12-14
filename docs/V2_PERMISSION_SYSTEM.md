@@ -164,9 +164,9 @@ schools/inhu/                         // 正式資料（schools/default 為 2026
 | `scripts/firestore-snapshot.js [which] [--school=<id>]` | 列出 V2 集合資料（teachers / pending / records / logs / mappings / config），預設查 inhu |
 | `scripts/firestore-health-check.js [--verbose] [--school=<id>]` | 結構與必備欄位健康檢查，預設查 inhu |
 | `scripts/firestore-deploy-rules.js [--dry/--list]` | 部署 / 觀察 firestore.rules |
-| `test/v2-smoke-test.js` | 本機 V2 啟動煙霧測試 |
-| `test/v2-isolation-test.js` | 穩定版 master 未被 V2 污染檢查 |
-| `test/v2-patch-test.js` | dataManager / pdf patch 套用驗證 |
-| `test/v2-preview-test.js` | preview Pages URL 自動啟用 V2 驗證 |
-| `test/v2-interactive-test.js` | 需手動 Google 登入的互動式 e2e（截圖至 e2e-screenshots/） |
+| `test/v2-smoke-test.js` | 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）；原用途：本機 V2 啟動煙霧測試 |
+| `test/v2-isolation-test.js` | 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）；原用途：穩定版 master 未被 V2 污染檢查 |
+| `test/v2-patch-test.js` | 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）；原用途：dataManager / pdf patch 套用驗證 |
+| `test/v2-preview-test.js` | 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）；原用途：preview Pages URL 自動啟用 V2 驗證 |
+| `test/v2-interactive-test.js` | 已移除（2026-12-13，取代為 test/emulator/ 與 test/e2e/）；原用途：需手動 Google 登入的互動式 e2e |
 | `docs/V2_E2E_CHECKLIST.md` | 規則 + 流程的完整人工驗證清單 |

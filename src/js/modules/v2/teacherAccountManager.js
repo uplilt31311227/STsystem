@@ -32,10 +32,6 @@ export async function listAllTeachers() {
     return dataSvc.listTeachers();
 }
 
-export async function getByEmail(email) {
-    return dataSvc.findTeacherByEmail(email);
-}
-
 export async function importFromLegacyTeachers(legacyTeachers = []) {
     const existing = await dataSvc.listTeachers();
     const existingNames = new Set(existing.map(t => t.name));

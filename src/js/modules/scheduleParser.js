@@ -380,24 +380,4 @@ export class ScheduleParser {
         const normalized = period.toString().trim();
         return Object.prototype.hasOwnProperty.call(this.periodMap, normalized) ? this.periodMap[normalized] : normalized;
     }
-
-    /**
-     * 產生 CSV 範本
-     * @returns {string} CSV 範本內容
-     */
-    generateCSVTemplate() {
-        const headers = ['週次', '節次', '年級', '班級', '教師姓名', '類別', '領域', '科目', '語言別/校訂課程名稱'];
-        const sampleData = [
-            ['週一', '第一節', '7年級', '7年1班', '方小生', '領域學習', '數學領域', '數學', '數學'],
-            ['週一', '第二節', '7年級', '7年1班', '李小華', '領域學習', '語文領域', '國語文', '國語文'],
-            ['週二', '第一節', '7年級', '7年1班', '方小生', '領域學習', '數學領域', '數學', '數學']
-        ];
-
-        let csv = headers.join(',') + '\n';
-        sampleData.forEach(row => {
-            csv += row.join(',') + '\n';
-        });
-
-        return csv;
-    }
 }

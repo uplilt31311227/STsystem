@@ -6,6 +6,7 @@
  *   [調課衝堂]  調課衝堂依實際日期檢查已指派紀錄；請假教師處理
  *   [遠距調課]  遠距調課移入、查詢窗口與短 TTL 快取、調課不誤判請假
  *   [時段佔用]  時段 B 佔用、當日有效課表、同批連調、併發互斥（前端側）
+ *   （條件項）多重調課批次受影響節次收集（collectAffectedSwapSlots）
  *
  * 通過只代表「已測試未見失敗案例」，不代表已證明。
  * 執行：node test/prop/prop-conflict-occupancy.mjs
@@ -20,7 +21,7 @@ import {
 import { findSwapDateConflict, findLeaveOnDate } from '../../src/js/modules/recommendationEngine.js';
 import { addDaysLocal } from '../../src/js/modules/localDate.js';
 import {
-    applySwapsToSchedule, findClassSlotConflict,
+    applySwapsToSchedule, findClassSlotConflict, collectAffectedSwapSlots,
 } from '../../src/js/modules/slotOccupancy.js';
 import { runExclusive, isBusy } from '../../src/js/modules/busyGuard.js';
 import { runWithRecordsGuard, RecordsStaleError } from '../../src/js/modules/v2/recordsGuard.js';
@@ -441,5 +442,61 @@ await runPropAsync('[時段佔用] P8 runWithRecordsGuard：最多 maxAttempts �
         return same(actual, want) && verifies === mv && commits === mc && backoffs === mb && commits <= maxAttempts
             && reads === verifies;
     }));
+
+// ═══════════════ [批次受影響節次] 條件項：批次受影響節次收集（collectAffectedSwapSlots）═══════════════
+// oracle：把每筆調課的兩個時段攤平成「日期|節次」鍵集合，與函式輸出攤平後的集合比較。
+const legArb = fc.record({ dateA: dateArb, periodA: periodArb, dateB: dateArb, periodB: periodArb });
+const batchArb = fc.array(legArb, { maxLength: 8 });
+const slotKeys = (m) => {
+    const out = [];
+    for (const [d, ps] of m) for (const p of ps) out.push(`${d}|${p}`);
+    return out;
+};
+const expectedKeys = (batch) => new Set(batch.flatMap((l) => [`${l.dateA}|${l.periodA}`, `${l.dateB}|${l.periodB}`]));
+
+runProp('[批次受影響節次] P1 每一筆調課的時段 A 與時段 B 都收進集合，且集合不含批次以外的槽位',
+    fc.property(batchArb, (batch) => {
+        const keys = slotKeys(collectAffectedSwapSlots(batch));
+        const want = expectedKeys(batch);
+        return keys.length === want.size && new Set(keys).size === keys.length && keys.every((k) => want.has(k))
+            && [...want].every((k) => keys.includes(k));
+    }));
+
+runProp('[批次受影響節次] P2 批次以外的日期與節次必不在集合內',
+    fc.property(batchArb, dateArb, periodArb, (batch, d, p) => {
+        const m = collectAffectedSwapSlots(batch);
+        const inBatch = batch.some((l) => (l.dateA === d && l.periodA === p) || (l.dateB === d && l.periodB === p));
+        return (m.has(d) && m.get(d).has(p)) === inBatch;
+    }));
+
+runProp('[批次受影響節次] P3 不改輸入（凍結輸入不丟錯、內容不變）',
+    fc.property(batchArb, (batch) => {
+        const snapshot = JSON.stringify(batch);
+        const frozen = Object.freeze(batch.map((l) => Object.freeze({ ...l })));
+        collectAffectedSwapSlots(frozen);
+        return JSON.stringify(batch) === snapshot;
+    }));
+
+runProp('[批次受影響節次] P4 與腿的排列順序無關（集合內容相同）',
+    fc.property(batchArb, fc.infiniteStream(fc.nat()), (batch, rnds) => {
+        const shuffled = [...batch];
+        const it = rnds[Symbol.iterator]();
+        for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = it.next().value % (i + 1);
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        }
+        const a = slotKeys(collectAffectedSwapSlots(batch)).sort();
+        const b = slotKeys(collectAffectedSwapSlots(shuffled)).sort();
+        return same(a, b);
+    }));
+
+runProp('[批次受影響節次] 手算例子', fc.property(fc.constant(0), () => {
+    const m = collectAffectedSwapSlots([
+        { dateA: '2026-11-16', periodA: '第一節', dateB: '2026-11-17', periodB: '第二節' },
+        { dateA: '2026-11-16', periodA: '第三節', dateB: '2026-11-16', periodB: '第一節' },
+    ]);
+    return same([...m].map(([d, ps]) => [d, [...ps]]), [['2026-11-16', ['第一節', '第三節']], ['2026-11-17', ['第二節']]])
+        && collectAffectedSwapSlots([]).size === 0;
+}), { numRuns: 1 });
 
 finish();
