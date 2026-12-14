@@ -195,6 +195,15 @@ export async function executeRestore({ backup, plan, cloud, me, onProgress = nul
 }
 
 async function restoreTeachers(fs, backup, plan, st, say) {
+    try {
+        await restoreTeachersImpl(fs, backup, plan, st, say);
+    } finally {
+        // 還原直接批次寫入名冊，不經 createTeacher；結束後（含中途失敗）一律作廢顯示用名冊快取
+        dataSvc.invalidateTeachersCache?.();
+    }
+}
+
+async function restoreTeachersImpl(fs, backup, plan, st, say) {
     const want = new Set(plan.teachers.create);
     const items = backup.teachers.filter(t => want.has(t.id));
     const withLogin = !!plan.teachers.restoreEmailIndex;

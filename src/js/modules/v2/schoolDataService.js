@@ -8,7 +8,7 @@
  */
 
 import { getV2Firestore } from './firebaseV2.js';
-import { SCHEMA_PATHS, REQUEST_STATUS } from './schemaConstants.js';
+import { SCHEMA_PATHS, REQUEST_STATUS, getActiveSchoolId } from './schemaConstants.js';
 import * as semesterState from './semesterState.js';
 import { resolveWritableSemester, nextSemesterId, prevSemesterId } from './semesterUtils.js';
 import {
@@ -220,11 +220,51 @@ export async function subscribeConfig(callback, onError) {
 
 /* ===== Teachers ===== */
 
-export async function listTeachers() {
+// 教師名冊的顯示層短時快取：依 schoolId 分桶，只在呼叫端明示 allowCached 時使用。
+// 寫入決策（核准、送出、匯入、遷移等）一律直讀，不得傳 allowCached。
+const TEACHERS_CACHE_TTL_MS = 60_000;
+const _teachersCache = new Map(); // schoolId → { at, promise }
+
+/** 清空所有學校的教師名冊快取（教師增刪改、還原名冊、登出時呼叫）。 */
+export function invalidateTeachersCache() {
+    _teachersCache.clear();
+}
+
+async function readTeachersFromFirestore(colPath) {
     const fs   = await getV2Firestore();
-    const col  = fs.collection(fs.db, SCHEMA_PATHS.teachersCol());
+    const col  = fs.collection(fs.db, colPath);
     const snap = await fs.getDocs(col);
-    return snap.docs.map(d => ({ ...d.data(), teacherId: d.id }));
+    return {
+        list: snap.docs.map(d => ({ ...d.data(), teacherId: d.id })),
+        fromCache: snap.metadata?.fromCache === true,
+    };
+}
+
+/**
+ * 讀取教師名冊。預設每次直讀 Firestore；僅純顯示用途（例如把 id 對照成姓名）可傳
+ * { allowCached: true } 在 60 秒內複用同一校的結果。快取只存成功且完整的結果（空名冊或來自本機快取的結果不留存），回傳淺拷貝。
+ */
+export async function listTeachers({ allowCached = false } = {}) {
+    // 分桶鍵與查詢路徑須在任何 await 之前同步取得，確保兩者永遠屬於同一所學校。
+    const schoolId = getActiveSchoolId();
+    const colPath  = SCHEMA_PATHS.teachersCol();
+    if (!allowCached) return (await readTeachersFromFirestore(colPath)).list;
+    const hit = _teachersCache.get(schoolId);
+    if (hit && Date.now() - hit.at < TEACHERS_CACHE_TTL_MS) {
+        return (await hit.promise).map(t => ({ ...t }));
+    }
+    const entry = { at: Date.now(), promise: null };
+    entry.promise = readTeachersFromFirestore(colPath).then(({ list, fromCache }) => {
+        if ((list.length === 0 || fromCache) && _teachersCache.get(schoolId) === entry) _teachersCache.delete(schoolId);
+        return list;
+    });
+    _teachersCache.set(schoolId, entry);
+    try {
+        return (await entry.promise).map(t => ({ ...t }));
+    } catch (err) {
+        if (_teachersCache.get(schoolId) === entry) _teachersCache.delete(schoolId);
+        throw err;
+    }
 }
 
 /**
@@ -263,7 +303,11 @@ export async function findTeacherByEmail(email) {
  * 會讓該教師首登配對失敗，且不易察覺）。
  */
 
-export async function createTeacher({ name, email = null, domains = [], homeroomClass = '', role = 'teacher' }) {
+export async function createTeacher(fields) {
+    try { return await createTeacherImpl(fields); } finally { invalidateTeachersCache(); }
+}
+
+async function createTeacherImpl({ name, email = null, domains = [], homeroomClass = '', role = 'teacher' }) {
     if (!name) throw new Error('教師姓名不可為空');
 
     const fs        = await getV2Firestore();
@@ -292,6 +336,10 @@ export async function createTeacher({ name, email = null, domains = [], homeroom
 }
 
 export async function updateTeacher(teacherId, patch) {
+    try { return await updateTeacherImpl(teacherId, patch); } finally { invalidateTeachersCache(); }
+}
+
+async function updateTeacherImpl(teacherId, patch) {
     const fs  = await getV2Firestore();
     const ref = fs.doc(fs.db, SCHEMA_PATHS.teacherDoc(teacherId));
 
@@ -332,6 +380,10 @@ export async function updateTeacher(teacherId, patch) {
 }
 
 export async function deleteTeacher(teacherId) {
+    try { await deleteTeacherImpl(teacherId); } finally { invalidateTeachersCache(); }
+}
+
+async function deleteTeacherImpl(teacherId) {
     const fs       = await getV2Firestore();
     const ref      = fs.doc(fs.db, SCHEMA_PATHS.teacherDoc(teacherId));
     const existing = await getTeacher(teacherId);

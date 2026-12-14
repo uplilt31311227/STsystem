@@ -87,7 +87,7 @@ async function getDocsImpl(q, partialCache) {
     if (lim) docs = docs.slice(0, lim.n);
     if (partialCache) docs = docs.slice(0, 1);
     F().reads = (F().reads || 0) + 1;
-    return { docs, empty: docs.length === 0, size: docs.length };
+    return { docs, empty: docs.length === 0, size: docs.length, metadata: { fromCache: partialCache } };
 }
 const applySet = (ref, data, opts) => {
     const cur = F().docs.get(ref.path);

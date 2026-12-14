@@ -419,4 +419,5 @@ export function clear() {
     // onAuthStateChange(user=null) 分支直接呼叫 schemaConstants.resetActiveSchoolId()，
     // 這裡同步補上是為了讓本函式本身維持行為完整、不依賴呼叫端記得多做一步）。
     resetActiveSchoolId();
+    dataSvc.invalidateTeachersCache?.();
 }

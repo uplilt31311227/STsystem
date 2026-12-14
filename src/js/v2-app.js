@@ -2346,7 +2346,7 @@ async function openRecordDetail(rec) {
         const known = new Set([rec.initiatedBy, rec.originalTeacherId, rec.swapTeacherId, rec.substituteTeacherId, rec.approvedBy, rec.adminOperatorId].filter(Boolean));
         const ids = (Array.isArray(rec.affectedTeacherIds) ? rec.affectedTeacherIds : []).filter(id => id && !known.has(id));
         try {
-            const byId = new Map((await dataSvc.listTeachers()).map(t => [t.teacherId, t.name]));
+            const byId = new Map((await dataSvc.listTeachers({ allowCached: true })).map(t => [t.teacherId, t.name]));
             consentNames = ids.map(id => byId.get(id) || '（名冊查無此教師）');
         } catch (err) {
             console.warn('[V2] 讀取教師名冊失敗：', err);
@@ -3729,6 +3729,8 @@ function resetV2ViewState() {
     _v2DetailCache.clear();
     _v2DetailInflight.clear();
     _v2RecordDetailCache.clear();
+    _v2RecordDetailInFlight.clear();
+    dataSvc.invalidateTeachersCache?.();
     _v2RecordsCacheGen++;   // 讓前一身份任何仍在飛行中的 hydrateRecordsWithDetail 事後失效，不得回填
     // Stage 1：分頁狀態與日期範圍查詢快取同屬「含個資的畫面狀態」，身份切換必須一併清空，
     // 否則前一身份載入的較舊紀錄／範圍查詢結果會殘留給下一個登入者看到。
@@ -4525,6 +4527,10 @@ let _v2KnownSemesterIds = null;
 // （讀不到或不存在記為 {}，避免對同一批無權讀的紀錄重複發請求）。身份切換時必須清空
 // （見 resetV2ViewState 與登出分支），否則前一身份讀到的敏感欄位會外洩給下一個登入者。
 let _v2RecordDetailCache = new Map();
+// 進行中的 private/detail 批次讀取：recordId → Promise<detail>。啟動時預讀與即時訂閱首快照
+// 幾乎同時要同一批紀錄的 detail，已在途的 id 直接共用同一個請求，不重複讀取。
+// 完成（成功或失敗）即移除；失敗不快取；身份切換／登出時清空（見 resetV2ViewState 與登出分支）。
+const _v2RecordDetailInFlight = new Map();
 
 // subscribeSubstituteRecords 的 onSnapshot 回呼補讀 detail 後才寫入 _v2RecordsCache（見下方），
 // 這段 await 期間若又收到更新的快照，較慢的舊一輪補讀不應該在較新一輪之後才完成並覆蓋回去
@@ -4556,12 +4562,36 @@ async function hydrateRecordsWithDetail(records) {
     const idsToFetch = [...new Set(
         candidates.map(r => r.recordId).filter(id => id && !_v2RecordDetailCache.has(id))
     )];
+    // 本輪取得的 detail（不依賴共用快取，身份切換清空快取後仍能回傳本輪結果，由呼叫端的世代守門丟棄）
+    const local = new Map();
     if (idsToFetch.length) {
-        const fetched = await dataSvc.getRecordDetailsBulk(idsToFetch);
-        idsToFetch.forEach(id => _v2RecordDetailCache.set(id, fetched.get(id) || {}));
+        const identityGen = _v2IdentityGen;
+        const schoolId = getActiveSchoolId();
+        const stillCurrent = () => identityGen === _v2IdentityGen && schoolId === getActiveSchoolId();
+        const waiting = [];
+        const fresh = idsToFetch.filter(id => {
+            const pending = _v2RecordDetailInFlight.get(id);
+            if (pending) { waiting.push(pending.then(detail => local.set(id, detail))); return false; }
+            return true;
+        });
+        if (fresh.length) {
+            const bulk = dataSvc.getRecordDetailsBulk(fresh);
+            for (const id of fresh) {
+                const p = bulk.then(fetched => {
+                    const detail = fetched.get(id) || {};
+                    if (stillCurrent()) _v2RecordDetailCache.set(id, detail);
+                    return detail;
+                }).finally(() => {
+                    if (_v2RecordDetailInFlight.get(id) === p) _v2RecordDetailInFlight.delete(id);
+                });
+                _v2RecordDetailInFlight.set(id, p);
+                waiting.push(p.then(detail => local.set(id, detail)));
+            }
+        }
+        await Promise.all(waiting);
     }
     return records.map(r => {
-        const detail = r.recordId ? _v2RecordDetailCache.get(r.recordId) : null;
+        const detail = r.recordId ? (local.get(r.recordId) ?? _v2RecordDetailCache.get(r.recordId)) : null;
         if (!detail) return r;
         return {
             ...r,
@@ -6099,6 +6129,7 @@ async function bootstrap() {
             // identityChanged 執行過，但它不清這個值（schemaConstants 是比 v2-app.js 更底層
             // 的模組狀態，獨立管理，見 resetActiveSchoolId 定義處）。
             resetActiveSchoolId();
+            dataSvc.invalidateTeachersCache?.();   // 顯示用名冊快取不留給下一位登入者
             // Stage 3 opus 驗收 輕5：一併還原 applyV2LocalStorageKey() 對 window.app 的覆寫
             // （見該函式定義處）。不還原的話，登出後若同一分頁未整頁重新整理就換一個帳號登入，
             // 短暫的「尚未執行 applyV2LocalStorageKey()」空窗期間，window.app.getLocalStorageKey
@@ -6113,6 +6144,7 @@ async function bootstrap() {
             _v2DetailCache.clear();
             _v2DetailInflight.clear();
             _v2RecordDetailCache.clear();
+            _v2RecordDetailInFlight.clear();
             _v2SettlementSemesterCache.clear();
             _v2RecordsCacheGen++;   // 同上：作廢登出前任何仍在飛行中的補讀
             // Stage 1：同上，分頁狀態與日期範圍查詢快取一併清空（見 resetV2ViewState 註解）。
@@ -6447,14 +6479,19 @@ async function bootstrap() {
             // 內層 try/catch 負責標記旗標＋重繪，再 rethrow 讓 safeBootstrapStep 照常做
             // console.error + notifyError（單一集中處，不重複記錄）。
             await safeBootstrapStep('待辦清單預讀', async () => {
+                // 身分世代守門：請求期間若已切換身分，舊身分的結果與錯誤都不得寫回快取、旗標或畫面
+                const pendingGen = _v2IdentityGen;
                 try {
-                    _v2PendingCache = (await dataSvc.listOpenPendingRequests()).map(requestSvc.normalizeLegacyRequest);
+                    const list = (await dataSvc.listOpenPendingRequests()).map(requestSvc.normalizeLegacyRequest);
+                    if (pendingGen !== _v2IdentityGen) return;
+                    _v2PendingCache = list;
                     _v2PendingSourceError = null;
                 } catch (err) {
+                    if (pendingGen !== _v2IdentityGen) return;
                     _v2PendingSourceError = err;
                     throw err;
                 } finally {
-                    renderPendingTab();
+                    if (pendingGen === _v2IdentityGen) renderPendingTab();
                 }
             });
         } catch (e) {
