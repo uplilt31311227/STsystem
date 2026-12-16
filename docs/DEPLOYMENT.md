@@ -215,7 +215,7 @@ emulator 模式（設了 `FIRESTORE_EMULATOR_HOST`）不需要帳號。`firestor
 
 首屏不再載入 PapaParse、jsPDF、SheetJS、html2canvas（共 4 個函式庫；程式從未呼叫的 jsPDF-AutoTable 已一併移除），改由 `src/js/modules/lazyVendor.js` 在使用時才載入（網址、版本、SHA-384 SRI、`crossorigin` 與原 `index.html` 一致；CSP 不變）。這個變更需分兩階段上線，兩階段各對應一筆 commit：
 
-1. **第 1 階段**（`feat: 新增 lazyVendor 按需載入模組與入口掛鉤（暫保留首屏 CDN 標籤供兩階段部署）`，`deccc98`）：新增 `lazyVendor.js` 與各入口的 `await ensure*()`，`index.html` 仍保留 5 支 CDN `<script defer>`。全域物件已存在時 `ensure*()` 直接回傳，所以新舊 `index.html`、新舊模組混搭都能運作。
+1. **第 1 階段**（`feat: 新增 lazyVendor 按需載入模組與入口掛鉤（暫保留首屏 CDN 標籤供兩階段部署）`，`deccc98`）：新增 `lazyVendor.js` 與各入口的 `await ensure*()`，`index.html` 仍保留 5 支 CDN `<script defer>`。全域物件已存在時 `ensure*()` 直接回傳，所以就函式庫載入而言，新舊 `index.html` 與新舊模組混搭都能運作（僅指函式庫載入；既有模組新增具名匯出造成的啟動風險見下方第 3 點，部署時以第 3 點為準）。
 2. **第 2 階段**（`refactor: 移除 index.html 首屏 CDN 腳本並更新靜態與按需載入測試`，`79f896e`，及其後的發布分支最新版本）：移除 5 支 CDN 標籤。
 
 GitHub Pages 的 HTML 與 JS 都有瀏覽器快取。若兩階段同時上線，使用者會短暫拿到「快取中的舊 JS 模組（直接用全域變數、沒有 `await`）搭配新的 `index.html`（已無 CDN 標籤）」，課表 CSV／xlsx、名冊 CSV、月結算 Excel、調代課 PDF 四項功能都會失效。因此必須兩階段分開上線。
@@ -223,7 +223,7 @@ GitHub Pages 的 HTML 與 JS 都有瀏覽器快取。若兩階段同時上線，
 #### 部署時舊頁面與新程式混用的三點注意
 
 1. **第 1 階段只能推送過渡 commit，不可推分支頂端。** GitHub Pages 部署的是 master 推到哪就是哪；直接推分支頂端等於同時上第 1、2 階段。例：`git push origin deccc98:master`。等過最大 `max-age` 並加餘裕（建議 30 分鐘以上）後，才推第 2 階段（分支頂端）。
-2. **從第 2 階段回退時，禁止一步退回 `deccc98` 之前的版本。** 一步退回會重現「無 CDN 標籤的新 `index.html`＋沒有 `ensure*()` 的舊 JS」，四項功能全壞。正確順序：先退回含 CDN 標籤與 `lazyVendor` 的過渡版（`deccc98`），等過 `max-age`（30 分鐘以上），再退更早的版本。這第二段亦可能短暫出現新舊模組快取錯位，建議離峰操作或提醒使用者強制重新整理。
+2. **從第 2 階段回退時，禁止一步退回 `deccc98` 之前的版本。** 一步退回會重現「無 CDN 標籤的新 `index.html`＋沒有 `ensure*()` 的舊 JS」，四項功能全壞。正確順序：先退回含 CDN 標籤與 `lazyVendor` 的過渡版（`deccc98`），等過 `max-age`（30 分鐘以上），再退更早的版本。這第二段亦可能短暫出現新舊模組快取錯位，建議離峰操作或提醒使用者強制重新整理。從第 2 階段退回過渡版不是快轉，需要強制推送，並依上述回退順序操作；再退回上線前的版本同樣不是快轉，也需強制推送。強制推送前先建立備份分支保留目前線上版本，並帶上預期值，避免蓋掉他人剛推上去的內容，例如：`git branch backup-before-rollback <目前線上 SHA>`，再 `git push --force-with-lease=master:<目前線上 SHA> origin deccc98:master`。
 3. **既有模組新增具名匯出造成的啟動風險。** `slotOccupancy.js` 新增 `collectAffectedSwapSlots` 與另外 6 個匯出、`v2/semesterUtils.js` 新增 `getCurrentAcademicYear`，且被 `app.js`、`scheduleImpact.js` 以靜態具名匯入。第 1 階段上線當下，若使用者瀏覽器快取了舊的這兩支檔案卻拿到新的 `app.js`／`scheduleImpact.js`，模組連結期會直接失敗、整站無法啟動，最長約一個 `max-age`（GitHub Pages 通常 10 分鐘），重新整理即恢復，無資料寫入風險。處置是以部署順序控管，不加程式碼相容層（見下方方案 A／B）。之後新增匯出不得被他檔以靜態具名匯入（改用 `import * as ns`，以 `ns.fn?.()` 呼叫）。
 
 #### 部署方案
