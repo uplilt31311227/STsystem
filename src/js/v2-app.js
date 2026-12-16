@@ -1320,6 +1320,7 @@ function refreshMissingEmailBadge(host) {
 }
 
 async function renderTeachersAdminTab() {
+    cancelLegacyCheck();   // 舊一輪的舊資料偵測（含背景重試）一律作廢，由本次渲染完成後重新啟動
     const host = document.getElementById('v2-teachers-admin');
     if (!host) return;
     // 教師管理合併表：本頁權限由原本的 director-only 放寬到 approver——組長仍需能編輯
@@ -1335,16 +1336,6 @@ async function renderTeachersAdminTab() {
     const _gen = _v2IdentityGen;
     host.innerHTML = '<p>載入中…</p>';
     const teachers = await teacherMgr.listAllTeachers();
-    // 偵測舊資料失敗不可拖垮整頁：這支會對 users/{uid} 發 getDoc，離線 / token 過期 /
-    // unavailable 都會 reject，若讓它往外拋，renderTeachersAdminTab 整支中止，
-    // 畫面會永久停在上面那句「載入中…」（且是 unhandled rejection）。降級為「沒有舊資料」。
-    // 只有 director 看得到遷移卡（遷移是主任的作業），組長不必發這個查詢。
-    const legacyInfo = canRoster
-        ? await legacyMigration.detectLegacyData().catch(err => {
-            console.warn('[v2] 偵測 V1 舊資料失敗（不影響教師管理頁）：', err?.message || err);
-            return { source: null, count: 0, lastModified: null, sources: [] };
-        })
-        : { source: null, count: 0, lastModified: null, sources: [] };
     const roleLabel = (role) => {
         const r = (role === 'admin') ? 'director' : role;
         return { director: '主任', section_chief: '組長', teacher: '教師' }[r] || '教師';
@@ -1374,7 +1365,7 @@ async function renderTeachersAdminTab() {
 
     if (isStaleRender(_gen)) return;   // 期間身份已切換 → 放棄回填教師名單
     host.innerHTML = `
-        ${canRoster && legacyInfo.source && !isLegacyCardDismissed(legacyInfo) ? renderLegacyMigrationCard(legacyInfo) : ''}
+        ${canRoster ? '<div id="v2-legacy-slot" data-legacy-state="idle" data-legacy-retrying="false"></div>' : ''}
         <div class="v2-section-header">
             <h3>
                 教師管理
@@ -1745,7 +1736,14 @@ ${ROLE_CHANGE_EXPLAIN[next] || ''}
         }, { busyText: '匯入中…' });
     });
 
-    bindLegacyMigrationCard();
+    // 舊資料偵測不阻塞表格：表格與欄位事件已就緒，才在背景啟動偵測，結果只更新 #v2-legacy-slot。
+    // 這裡再取消一次並重新取得序號：若有較早發起、較晚完成的渲染覆寫了畫面，以最後寫入畫面的這一輪為準。
+    const slot = canRoster ? host.querySelector('#v2-legacy-slot') : null;
+    if (slot && isTeachersTabActive()) {
+        cancelLegacyCheck();
+        startLegacyCheck(slot, _gen, _legacyRenderSeq)
+            .catch(err => console.warn('[v2] 偵測 V1 舊資料失敗（不影響教師管理頁）：', err?.message || err));
+    }
 }
 
 /**
@@ -1813,6 +1811,212 @@ function renderLegacyMigrationCard(info) {
         </div>`;
 }
 let _legacyCardInfo = null;
+
+/* ===== 舊資料偵測：離線時標示「未知」並於背景有限次重試 =====
+ * 偵測不阻塞教師表格。雲端暫時無法連線（unavailable）時結果為 unknown，並依下列間隔重試，
+ * 共 1 次初次偵測＋最多 6 次重試；結果只更新 #v2-legacy-slot，不重繪表格。
+ * unknown／error 狀態不顯示遷移卡、不讀寫「已處理，不再顯示」的關閉指紋。 */
+const LEGACY_RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 30000, 30000];
+/* 單次偵測請求的逾時上限：略高於 Firestore 10 秒離線判定，逾時視同暫時無法連線並照常重試。 */
+const LEGACY_DETECT_TIMEOUT_MS = 15000;
+let _legacyRetryTimer = null;
+let _legacyAttemptTimer = null;
+let _legacyRecoveryUnsub = null;
+let _legacyRenderSeq = 0;
+
+/** 作廢目前所有進行中與排程中的偵測（身分切換、重繪、離開教師頁籤、離開頁面）。 */
+function cancelLegacyCheck() {
+    clearTimeout(_legacyRetryTimer);
+    _legacyRetryTimer = null;
+    clearTimeout(_legacyAttemptTimer);
+    _legacyAttemptTimer = null;
+    if (_legacyRecoveryUnsub) {
+        const fn = _legacyRecoveryUnsub;
+        _legacyRecoveryUnsub = null;
+        try { fn(); } catch (_) { /* 退訂失敗不影響取消 */ }
+    }
+    _legacyRenderSeq++;
+}
+
+function isTeachersTabActive() {
+    const pane = document.getElementById('teachers-tab');
+    return !pane || (pane.classList.contains('active') && !pane.classList.contains('hidden'));
+}
+
+function isLegacyUnavailable(err) {
+    return String(err?.code || '').replace(/^firestore\//, '') === 'unavailable';
+}
+
+/** 從瀏覽器上一頁快取還原後，若仍在教師管理頁且偵測尚未有確定結果，重新啟動偵測。 */
+function resumeLegacyCheck() {
+    const slot = document.getElementById('v2-legacy-slot');
+    if (!slot || slot.dataset.legacyState === 'ready' || !isTeachersTabActive()) return;
+    cancelLegacyCheck();
+    startLegacyCheck(slot, _v2IdentityGen, _legacyRenderSeq)
+        .catch(err => console.warn('[v2] 偵測 V1 舊資料失敗（不影響教師管理頁）：', err?.message || err));
+}
+
+/** unknown／error 狀態的提示列與重試鈕（不含遷移卡）。 */
+function renderLegacyStatusBanner(slot, info, retrying, onRetry) {
+    const localCount = (Array.isArray(info?.sources) ? info.sources : [])
+        .filter(s => s.source === 'localStorage')
+        .reduce((n, s) => n + toNum(s.count), 0);
+    const isUnknown = info?.status === 'unknown';
+    let text;
+    if (isUnknown && retrying) {
+        text = localCount > 0
+            ? `本機偵測到 ${toNum(localCount)} 筆 V1 舊資料；目前無法連線，正於背景確認雲端舊資料…`
+            : '目前無法連線，正於背景確認是否有 V1 雲端舊資料…';
+    } else if (isUnknown) {
+        // 服務端提供連線恢復監聽時，恢復後會自動更新；舊版服務沒有，須由使用者重新檢查。
+        const autoHeal = typeof legacyMigration.subscribeLegacyRecovery === 'function';
+        text = localCount > 0
+            ? (autoHeal
+                ? `本機偵測到 ${toNum(localCount)} 筆 V1 舊資料，但目前無法連線確認雲端舊資料；恢復連線後會自動更新，也可按「重新檢查」。`
+                : `本機偵測到 ${toNum(localCount)} 筆 V1 舊資料，但目前無法連線確認雲端舊資料；恢復連線後請重新檢查。`)
+            : (autoHeal
+                ? '目前無法連線，暫時無法確認是否有 V1 雲端舊資料（不代表沒有）；恢復連線後會自動更新，也可按「重新檢查」。'
+                : '目前無法連線，暫時無法確認是否有 V1 雲端舊資料（不代表沒有）。');
+    } else {
+        text = localCount > 0
+            ? `本機偵測到 ${toNum(localCount)} 筆 V1 舊資料，但暫時無法確認雲端舊資料，請稍後再試或重新整理頁面。`
+            : '暫時無法確認雲端 V1 舊資料，請稍後再試或重新整理頁面。';
+    }
+    slot.innerHTML = `
+        <p class="hint${retrying ? '' : ' v2-hint-warning'}" id="v2-legacy-status" role="status">${escapeHtml(text)}</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="v2-legacy-retry-btn">${retrying ? '立即重試' : '重新檢查'}</button>`;
+    slot.querySelector('#v2-legacy-retry-btn')?.addEventListener('click', onRetry);
+}
+
+/**
+ * 啟動一輪舊資料偵測（含背景重試）。回寫與續排前一律檢查：身分世代、本輪序號、容器仍在畫面上、
+ * 目前仍在教師管理頁籤；任一不符即放棄，不寫畫面、不改卡片資料、不再排程。
+ */
+async function startLegacyCheck(slot, gen, seq) {
+    let settled = false;
+    const alive = () => !settled && gen === _v2IdentityGen && seq === _legacyRenderSeq && slot.isConnected && isTeachersTabActive();
+    const setState = (state, retrying) => {
+        slot.dataset.legacyState = state;
+        slot.dataset.legacyRetrying = retrying ? 'true' : 'false';
+    };
+    const warnFail = err => console.warn('[v2] 偵測 V1 舊資料失敗（不影響教師管理頁）：', err?.message || err);
+    const clearRetryTimer = () => { clearTimeout(_legacyRetryTimer); _legacyRetryTimer = null; };
+    const clearAttemptTimer = () => { clearTimeout(_legacyAttemptTimer); _legacyAttemptTimer = null; };
+    // 本輪的恢復監聽退訂函式；只清掉屬於本輪的全域參照，避免誤退新一輪的訂閱。
+    let stopFn = null;
+    const stopRecovery = () => {
+        const fn = stopFn;
+        stopFn = null;
+        if (!fn) return;
+        if (_legacyRecoveryUnsub === fn) _legacyRecoveryUnsub = null;
+        try { fn(); } catch (_) { /* 退訂失敗不影響流程 */ }
+    };
+    let lastInfo = null;
+    let retries = 0;
+    const onRetry = () => {
+        if (gen !== _v2IdentityGen || !slot.isConnected) return;
+        cancelLegacyCheck();
+        const btn = slot.querySelector('#v2-legacy-retry-btn');
+        if (btn) btn.disabled = true;
+        slot.dataset.legacyRetrying = 'true';
+        startLegacyCheck(slot, gen, _legacyRenderSeq).catch(warnFail);
+    };
+    // 唯一的「確定結果」收尾入口：只會生效一次，並一併清掉所有計時器與恢復監聽。
+    const applyReady = info => {
+        if (!alive()) { stopRecovery(); return; }
+        settled = true;
+        clearRetryTimer();
+        clearAttemptTimer();
+        stopRecovery();
+        if (info && info.source && !isLegacyCardDismissed(info)) {
+            slot.innerHTML = renderLegacyMigrationCard(info);
+            bindLegacyMigrationCard();
+        } else {
+            slot.innerHTML = '';
+        }
+        setState('ready', false);
+    };
+    const onRecoveryError = err => {
+        if (!alive()) { stopRecovery(); return; }
+        stopRecovery();
+        if (isLegacyUnavailable(err)) return;   // 暫時性中斷：只停掉本次訂閱，狀態維持原樣
+        settled = true;
+        clearRetryTimer();
+        clearAttemptTimer();
+        warnFail(err);
+        renderLegacyStatusBanner(slot, lastInfo || { status: 'error', sources: [] }, false, onRetry);
+        setState('error', false);
+    };
+    // 連線恢復的被動補查：整輪最多 1 條，恢復後由伺服器確認的第一筆快照直接收尾為 ready。
+    const startRecovery = () => {
+        if (stopFn || settled || typeof legacyMigration.subscribeLegacyRecovery !== 'function') return;
+        let fn = null;
+        try { fn = legacyMigration.subscribeLegacyRecovery(applyReady, onRecoveryError); }
+        catch (err) { warnFail(err); return; }
+        if (typeof fn !== 'function') return;
+        if (!alive()) { try { fn(); } catch (_) { /* 忽略 */ } return; }
+        stopFn = fn;
+        _legacyRecoveryUnsub = fn;
+    };
+    const attempt = async () => {
+        if (!alive()) { stopRecovery(); return; }
+        let info;
+        const TIMED_OUT = { timedOut: true };
+        // 逾時沿用上一次已讀到的來源（本機來源），提示列才能顯示本機筆數。
+        const unknownInfo = () => ({ status: 'unknown', retryable: true, firestoreFailed: true, source: null, count: 0, lastModified: null,
+            sources: Array.isArray(lastInfo?.sources) ? lastInfo.sources.filter(x => x.source === 'localStorage') : [] });
+        const detectP = Promise.resolve().then(() => legacyMigration.detectLegacyData());
+        detectP.catch(() => {});   // 逾時勝出後才 reject 的請求不可成為未捕捉的拒絕
+        let localTimer = null;
+        const timeoutP = new Promise(resolve => {
+            localTimer = setTimeout(() => resolve(TIMED_OUT), LEGACY_DETECT_TIMEOUT_MS);
+        });
+        _legacyAttemptTimer = localTimer;
+        try {
+            info = await Promise.race([detectP, timeoutP]);
+            if (info === TIMED_OUT) {
+                console.warn('[v2] 偵測 V1 舊資料逾時，視為暫時無法連線');
+                info = unknownInfo();
+            }
+        } catch (err) {
+            // 相容舊版服務（直接 reject）：離線視為未知，其他錯誤視為錯誤。
+            const offline = isLegacyUnavailable(err);
+            warnFail(err);
+            info = { status: offline ? 'unknown' : 'error', retryable: offline, firestoreFailed: true, source: null, count: 0, lastModified: null, sources: [] };
+        } finally {
+            clearTimeout(localTimer);
+            if (_legacyAttemptTimer === localTimer) _legacyAttemptTimer = null;
+        }
+        if (!alive()) return;
+        info = info || {};
+        lastInfo = info;
+        const status = info.status || 'ready';   // 舊版服務沒有 status 欄位：視為已取得確定結果
+        if (status === 'ready') {
+            applyReady(info);
+            return;
+        }
+        if (status === 'unknown' && info.retryable === true) {
+            startRecovery();
+            if (!alive()) return;   // 訂閱同步回呼已收尾或被取消
+        }
+        if (status === 'unknown' && info.retryable === true && retries < LEGACY_RETRY_DELAYS_MS.length) {
+            renderLegacyStatusBanner(slot, info, true, onRetry);
+            setState('unknown', true);
+            _legacyRetryTimer = setTimeout(() => {
+                _legacyRetryTimer = null;
+                retries++;
+                attempt().catch(warnFail);
+            }, LEGACY_RETRY_DELAYS_MS[retries]);
+            return;
+        }
+        // 重試耗盡的 unknown 仍保留恢復監聽待命；其餘（error）為最終結果，不再等候。
+        if (status !== 'unknown') { settled = true; stopRecovery(); }
+        renderLegacyStatusBanner(slot, info, false, onRetry);
+        setState(status === 'unknown' ? 'unknown' : 'error', false);
+    };
+    if (slot.dataset.legacyState === 'idle') setState('checking', false);
+    await attempt();
+}
 
 /** 綁定「V1 資料遷移」卡片按鈕事件；卡片未渲染（無舊資料）時安全跳過。 */
 function bindLegacyMigrationCard() {
@@ -3637,6 +3841,9 @@ function bindV2TabSwitches() {
     document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
             const tab = btn.dataset.tab;
+            // 離開教師管理頁籤：停止背景偵測。點到尚未開放的頁籤時 app.js 不會切頁（仍停在教師管理），不可取消；
+            // app.js 的處理器先註冊、先執行，此時頁籤狀態已是最新。
+            if (tab !== 'teachers' && !isTeachersTabActive()) cancelLegacyCheck();
             if (tab === 'v2-pending') await renderPendingTab();
             if (tab === 'teachers')   await renderTeachersAdminTab();
             if (tab === 'v2-logs')    await renderLogsTab();
@@ -3712,6 +3919,8 @@ const V2_IDENTITY_CONTENT_HOSTS = ['v2-teachers-admin', 'v2-logs', 'v2-pending-l
  * 必須在套用新 body 角色 class 與重新渲染「之前」呼叫。
  */
 function resetV2ViewState() {
+    cancelLegacyCheck();    // 前一身分的舊資料偵測結果不得回寫
+    _legacyCardInfo = null;
     window.app?.closeRecordDetailModal?.();   // 「更多」彈窗含假別事由，不得留給下一個身份
     V2_IDENTITY_CONTENT_HOSTS.forEach(id => {
         const el = document.getElementById(id);
@@ -6123,6 +6332,8 @@ async function bootstrap() {
             resetV2ViewState();
         }
         if (!user) {
+            cancelLegacyCheck();
+            _legacyCardInfo = null;
             roleSvc.clearCurrentIdentity();
             // Stage 3（§8 Stage 3）：登出清空 activeSchoolId——下一位登入者（可能屬於不同學校）
             // 不該沿用上一位使用者解析出來的 schoolId。resetV2ViewState() 上面已經因
@@ -6508,6 +6719,8 @@ async function bootstrap() {
     });
 
     bindV2TabSwitches();
+    window.addEventListener('pagehide', cancelLegacyCheck);
+    window.addEventListener('pageshow', (ev) => { if (ev.persisted) resumeLegacyCheck(); });
     interceptSubmitButton();
     patchPdfGenerators();
 

@@ -19,7 +19,7 @@ const rec = (i) => ({
 
 /**
  * 重新整理後必須先等身份與頁籤就緒，才能切到教師管理頁；
- * 否則 emulator 偏慢時 gotoTab 會在頁籤尚不可見時拋錯（B0 基準的失敗點即在此）。
+ * 否則 emulator 偏慢時 gotoTab 會在頁籤尚不可見時拋錯（先前版本的失敗點即在此）。
  */
 async function reloadAndSettle(page) {
     await page.reload();
@@ -34,13 +34,16 @@ async function reloadAndSettle(page) {
 }
 
 /**
- * 切到教師管理頁，等到頁面真的渲染完成（出現 .v2-section-header；渲染前只有「載入中…」）才判斷卡片。
- * 卡片與標頭在同一次 innerHTML 寫入，所以標頭出現後「卡片不存在」才是有效的否定結果。
- * 逾時直接拋錯判敗，不吞錯。
+ * 切到教師管理頁，等到表格渲染完成（出現 .v2-section-header；渲染前只有「載入中…」），
+ * 再等舊資料偵測有確定結果（#v2-legacy-slot 進入 ready）才判斷卡片。
+ * 偵測是背景進行的：離線時會先標為「未知」並自動重試，只有 ready 之後「卡片不存在」才是有效的否定結果。
+ * 任何一步逾時都直接拋錯判敗，不吞錯（停在 checking／unknown／error 即判敗）。
  */
 async function cardVisible(page) {
     await gotoTab(page, 'teachers', 500);
     await page.waitForSelector('#v2-teachers-admin .v2-section-header', { state: 'visible', timeout: 90000 });
+    // 空容器高度為 0，必須用 attached；不可加 .catch()，逾時即判敗
+    await page.waitForSelector('#v2-legacy-slot[data-legacy-state="ready"]', { state: 'attached', timeout: 120000 });
     return (await page.$('#v2-legacy-card')) !== null;
 }
 

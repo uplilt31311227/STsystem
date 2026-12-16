@@ -88,6 +88,31 @@ export const __testHooks = {
         const snap = await fs.getDoc(ref);
         return snap.exists() ? snap.data() : null;
     },
+    /** 取得 Firestore 函式庫（測試可替換成記憶體替身）。 */
+    getFirestore() { return getV2Firestore(); },
+    /**
+     * 訂閱單一舊資料文件（含 metadata 變更，才收得到「由快取轉為伺服器確認」的快照）。
+     * 立即同步回傳退訂函式；getFirestore() 尚未完成即退訂時，完成後不建立訂閱；
+     * 快照回呼若在 onSnapshot 返回前同步觸發，返回後補退訂。回呼收到原始快照，過濾由呼叫端負責。
+     */
+    subscribeFirestoreLegacy(uid, onSnap, onError) {
+        if (!uid) return () => {};
+        let cancelled = false;
+        let unsub = null;
+        const stop = () => {
+            cancelled = true;
+            if (unsub) { const fn = unsub; unsub = null; try { fn(); } catch (_) { /* 退訂失敗不可外洩 */ } }
+        };
+        Promise.resolve().then(() => __testHooks.getFirestore()).then(fs => {
+            if (cancelled) return;
+            const ref = fs.doc(fs.db, legacyDocPath(uid));
+            unsub = fs.onSnapshot(ref, { includeMetadataChanges: true },
+                snap => { if (!cancelled) onSnap(snap); },
+                err => { if (!cancelled) onError?.(err); });
+            if (cancelled && unsub) { const fn = unsub; unsub = null; fn(); }
+        }).catch(err => { if (!cancelled) { stop(); onError?.(err); } });
+        return stop;
+    },
     readLocalStorageLegacy() {
         if (typeof localStorage === 'undefined' || !localStorage) return null;
         const raw = localStorage.getItem(LEGACY_LOCALSTORAGE_KEY);
@@ -98,6 +123,15 @@ export const __testHooks = {
 
 function recordCountOf(raw) {
     return Array.isArray(raw?.substituteRecords) ? raw.substituteRecords.length : 0;
+}
+
+/**
+ * 判定「暫時離線／服務暫不可用」：Firestore 以 unavailable 回報（含 firestore/ 前綴寫法）。
+ * 只有這一類錯誤才值得稍後重試；權限不足等其他錯誤重試也不會改變結果。
+ */
+function isUnavailableError(err) {
+    const code = String(err?.code || '').replace(/^firestore\//, '');
+    return code === 'unavailable';
 }
 
 /**
@@ -117,16 +151,16 @@ function recordCountOf(raw) {
  *    長期離線使用本機，就會靜默遷到數月前的舊快照且無從察覺。改為回傳全部來源，由
  *    呼叫端一併遷移（遷移本身以 legacyKey 去重，重疊部分不會重複匯入），取聯集而非
  *    賭一個時間戳。
+ *
+ * 讀出所有來源。先讀本機（同步、不會失敗），再讀 Firestore；兩者獨立，雲端讀取失敗時
+ * 不會連帶丟失本機來源。
+ *
+ * tolerateFirestoreError：
+ *   - false（預設）：雲端讀取的任何錯誤立即拋出。遷移與備份一律用預設值，讀不到雲端就中止、不寫入任何資料。
+ *   - true（僅 detectLegacyData 使用）：攔截雲端錯誤並回傳於 firestoreError，仍保留有紀錄的本機來源。
+ * 回傳 { sources, firestoreError, uid, fsData, lsData }。
  */
-async function resolveLegacySources() {
-    const identity = __testHooks.roleSvc.getCurrentIdentity();
-    const uid = identity?.uid || null;
-
-    const [fsData, lsData] = await Promise.all([
-        __testHooks.readFirestoreLegacy(uid),
-        Promise.resolve(__testHooks.readLocalStorageLegacy()),
-    ]);
-
+function collectLegacySources(uid, fsData, lsData) {
     const sources = [];
     if (recordCountOf(fsData) > 0) {
         sources.push({ source: 'firestore', uid, raw: fsData, count: recordCountOf(fsData), lastModified: fsData.lastModified || null });
@@ -137,26 +171,88 @@ async function resolveLegacySources() {
     return sources;
 }
 
+async function resolveLegacySources({ tolerateFirestoreError = false } = {}) {
+    const identity = __testHooks.roleSvc.getCurrentIdentity();
+    const uid = identity?.uid || null;
+
+    const lsData = __testHooks.readLocalStorageLegacy();
+    let fsData = null;
+    let firestoreError = null;
+    try {
+        fsData = await __testHooks.readFirestoreLegacy(uid);
+    } catch (err) {
+        if (!tolerateFirestoreError) throw err;
+        firestoreError = err;
+    }
+
+    return { sources: collectLegacySources(uid, fsData, lsData), firestoreError, uid, fsData, lsData };
+}
+
 /**
  * 偵測舊資料。
- * 回傳 { source, count, lastModified, sources }：
+ * 回傳 { source, count, lastModified, sources, status, retryable, firestoreFailed }：
  *   - sources：所有含紀錄的來源明細（0、1 或 2 筆），UI 應據此顯示每個來源各有幾筆
  *   - source/count/lastModified：相容欄位，來源數為 1 時即該來源；為 2 時 source 為
  *     'both'、count 為兩者筆數合計（實際匯入會去重，故成立筆數可能少於此值）
+ *   - status：'ready'（雲端讀取成功，結果確定）｜'unknown'（雲端暫時無法連線，無法確認是否有雲端舊資料，
+ *     不代表沒有）｜'error'（雲端讀取因其他原因失敗，不建議自動重試）
+ *   - retryable：僅 status 為 'unknown' 時為 true
+ *   - firestoreFailed：雲端讀取是否失敗；失敗時仍照實列出可讀到的本機來源
  */
-export async function detectLegacyData() {
-    const sources = await resolveLegacySources();
-    if (sources.length === 0) return { source: null, count: 0, lastModified: null, sources: [] };
+function buildLegacyDetectResult({ uid, fsData, lsData, firestoreError = null }) {
+    const sources = collectLegacySources(uid, fsData, lsData);
+    const unavailable = !!firestoreError && isUnavailableError(firestoreError);
+    const meta = {
+        status: !firestoreError ? 'ready' : (unavailable ? 'unknown' : 'error'),
+        retryable: unavailable,
+        firestoreFailed: !!firestoreError,
+    };
+    if (sources.length === 0) return { source: null, count: 0, lastModified: null, sources: [], ...meta };
     if (sources.length === 1) {
         const s = sources[0];
-        return { source: s.source, count: s.count, lastModified: s.lastModified, sources };
+        return { source: s.source, count: s.count, lastModified: s.lastModified, sources, ...meta };
     }
     return {
         source: 'both',
         count: sources.reduce((n, s) => n + s.count, 0),
         lastModified: sources.map(s => s.lastModified).filter(Boolean).sort().pop() || null,
         sources,
+        ...meta,
     };
+}
+
+export async function detectLegacyData() {
+    const { firestoreError, uid, fsData, lsData } = await resolveLegacySources({ tolerateFirestoreError: true });
+    return buildLegacyDetectResult({ uid, fsData, lsData, firestoreError });
+}
+
+/**
+ * 連線恢復單次監聽：離線期間 detectLegacyData() 讀不到雲端時，改由本函式被動等候。
+ * 只接受 metadata.fromCache === false 的快照（伺服器確認；缺 metadata 或來自快取一律忽略），
+ * 收到第一筆即退訂，並以 status 'ready' 的結果（形狀與 detectLegacyData 相同）呼叫 onResolved。
+ * 訂閱出錯則先退訂再呼叫 onError。同步回傳 stop()，可重複呼叫；無 uid 時不建立訂閱。
+ */
+export function subscribeLegacyRecovery(onResolved, onError) {
+    const uid = __testHooks.roleSvc.getCurrentIdentity()?.uid || null;
+    if (!uid) return () => {};
+    let cancelled = false;
+    let unsub = null;
+    const stop = () => {
+        cancelled = true;
+        if (unsub) { const fn = unsub; unsub = null; try { fn(); } catch (_) { /* 退訂失敗不可外洩 */ } }
+    };
+    unsub = __testHooks.subscribeFirestoreLegacy(uid, snap => {
+        if (cancelled || snap?.metadata?.fromCache !== false) return;
+        stop();
+        const fsData = snap.exists() ? snap.data() : null;
+        onResolved?.(buildLegacyDetectResult({ uid, fsData, lsData: __testHooks.readLocalStorageLegacy() }));
+    }, err => {
+        if (cancelled) return;
+        stop();
+        onError?.(err);
+    });
+    if (cancelled && unsub) { const fn = unsub; unsub = null; fn(); }
+    return stop;
 }
 
 /**
@@ -164,7 +260,7 @@ export async function detectLegacyData() {
  * 回傳 null 代表偵測不到任何舊資料（呼叫端應中止遷移流程）。
  */
 export async function getLegacyBackupPayload() {
-    const sources = await resolveLegacySources();
+    const { sources } = await resolveLegacySources();
     if (sources.length === 0) return null;
     // 備份必須涵蓋「將被遷移的所有來源」，不能只備份其中一份——否則遷移後想還原時
     // 才發現另一來源的原始資料沒被保存下來。
@@ -225,7 +321,7 @@ export async function migrateLegacyRecords({ onProgress } = {}) {
     }
 
     const result = { total: 0, created: 0, skipped: 0, unmatchedNames: [], errors: [], migratedSources: [] };
-    const sources = await resolveLegacySources();
+    const { sources } = await resolveLegacySources();
     if (sources.length === 0) return result;
 
     // 兩個來源都遷移（取聯集），不做「挑一個較新的」——見 resolveLegacySources 的註解。

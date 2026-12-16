@@ -519,6 +519,206 @@ async function simulateMigrateButtonFlow(downloadFn) {
     eq(dataSvc._calls.createSubstituteRecord, 1, '下載備份成功：createSubstituteRecord 確實被呼叫');
 }
 
+/* ================= 12b. 離線：偵測標為「未知」並保留本機來源；遷移與備份嚴格中止 =================
+ * 雲端讀取 unavailable 時，偵測不可誤報成「沒有舊資料」，也不可連帶丟失本機來源；
+ * 但備份與遷移只要讀不到雲端就必須中止、0 寫入（偵測的容錯模式不可外溢）。
+ */
+{
+    const lsLegacy = { substituteRecords: [legacyRecord(), legacyRecord({ date: '2026-05-05' })] };
+    const fsLegacy = { substituteRecords: [legacyRecord({ date: '2026-05-06' })], lastModified: '2026-06-01T00:00:00.000Z' };
+    const fail_ = (code) => async () => { const e = new Error('client is offline'); if (code) e.code = code; throw e; };
+
+    // 正常：無資料 / 單來源 / 雙來源 → ready
+    for (const [label, fsd, lsd, n] of [
+        ['無資料', null, null, 0], ['僅雲端', fsLegacy, null, 1], ['僅本機', null, lsLegacy, 1], ['雙來源', fsLegacy, lsLegacy, 2],
+    ]) {
+        useMocks({ firestoreLegacy: fsd, localStorageLegacy: lsd });
+        const info = await legacyMigration.detectLegacyData();
+        eq([info.status, info.retryable, info.firestoreFailed, info.sources.length], ['ready', false, false, n], `離線-正常(${label})：status ready、可不重試、雲端未失敗`);
+    }
+
+    // unavailable（兩種寫法）+ 無本機資料
+    for (const code of ['unavailable', 'firestore/unavailable']) {
+        useMocks({ localStorageLegacy: null });
+        legacyMigration.__testHooks.readFirestoreLegacy = fail_(code);
+        const info = await legacyMigration.detectLegacyData();
+        eq([info.status, info.retryable, info.firestoreFailed, info.source, info.count, info.sources], ['unknown', true, true, null, 0, []], `離線-${code}：標為 unknown 且可重試，不誤報為已確認無資料`);
+    }
+
+    // unavailable + 本機有資料：本機來源完整保留
+    {
+        useMocks({ localStorageLegacy: lsLegacy });
+        legacyMigration.__testHooks.readFirestoreLegacy = fail_('unavailable');
+        const info = await legacyMigration.detectLegacyData();
+        eq([info.status, info.retryable, info.firestoreFailed], ['unknown', true, true], '離線-有本機：仍為 unknown');
+        eq([info.source, info.count, info.sources.length, info.sources[0].source], ['localStorage', 2, 1, 'localStorage'], '離線-有本機：本機來源與筆數完整保留');
+    }
+
+    // permission-denied → error，不重試，保留本機來源；無 code 的錯誤也視為 error
+    for (const code of ['permission-denied', undefined]) {
+        useMocks({ localStorageLegacy: lsLegacy });
+        legacyMigration.__testHooks.readFirestoreLegacy = fail_(code);
+        const info = await legacyMigration.detectLegacyData();
+        eq([info.status, info.retryable, info.firestoreFailed, info.source, info.count], ['error', false, true, 'localStorage', 2], `離線-${code || '無 code'}：標為 error、不重試、保留本機來源`);
+    }
+
+    // 嚴格中止不變式：即使本機有資料，備份與遷移都必須 reject、0 寫入、0 日誌
+    {
+        const { dataSvc, logger } = useMocks({ localStorageLegacy: lsLegacy, teachers: [{ teacherId: 't1', name: '甲師' }] });
+        legacyMigration.__testHooks.readFirestoreLegacy = fail_('unavailable');
+        let backupErr = null, migrateErr = null;
+        try { await legacyMigration.getLegacyBackupPayload(); } catch (e) { backupErr = e; }
+        try { await legacyMigration.migrateLegacyRecords(); } catch (e) { migrateErr = e; }
+        ok(backupErr !== null, '離線嚴格中止：getLegacyBackupPayload 必須 reject（不可只備份本機來源）');
+        ok(migrateErr !== null, '離線嚴格中止：migrateLegacyRecords 必須 reject');
+        eq(dataSvc._calls.createSubstituteRecord, 0, '離線嚴格中止：0 筆寫入');
+        eq(logger.entries.length, 0, '離線嚴格中止：0 筆日誌');
+    }
+}
+
+/* ================= 12b. 連線恢復單次監聽 subscribeLegacyRecovery =================
+ * 離線期間讀不到雲端時改由單文件監聽被動等候：只接受伺服器確認（fromCache === false）的快照，
+ * 收到第一筆即自行退訂並給出與 detectLegacyData 相同形狀的 ready 結果。
+ * 以記憶體替身取代 Firestore 函式庫（經 __testHooks.getFirestore），不連任何真實服務。
+ */
+{
+    const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); await new Promise(r => setTimeout(r, 0)); };
+    const snapOf = (data, fromCache) => ({ metadata: { fromCache }, exists: () => data != null, data: () => data });
+    function makeFakeFs() {
+        const fsx = {
+            db: {}, paths: [], opts: [], onSnapshotCalls: 0, unsubCalls: 0, listeners: [], syncPush: null,
+            doc(_db, path) { fsx.paths.push(path); return { path }; },
+            onSnapshot(_ref, opts, next, err) {
+                fsx.onSnapshotCalls++; fsx.opts.push(opts);
+                const l = { next, err, active: true };
+                fsx.listeners.push(l);
+                if (fsx.syncPush) next(fsx.syncPush);
+                return () => { l.active = false; fsx.unsubCalls++; };
+            },
+            push(snap) { for (const l of fsx.listeners) if (l.active) l.next(snap); },
+            pushForce(snap) { for (const l of fsx.listeners) l.next(snap); },       // 即使已退訂也硬推，驗證內部守門
+            fail(e) { for (const l of fsx.listeners) if (l.active) l.err(e); },
+        };
+        return fsx;
+    }
+    const fsLegacy = { substituteRecords: [legacyRecord(), legacyRecord({ date: '2026-05-06' })], lastModified: '2026-06-01T00:00:00.000Z' };
+    const lsLegacy = { substituteRecords: [legacyRecord({ date: '2026-05-07' })] };
+    const setup = ({ fsData = null, lsData = null } = {}) => {
+        useMocks({ firestoreLegacy: fsData, localStorageLegacy: lsData });
+        const fsx = makeFakeFs();
+        legacyMigration.__testHooks.getFirestore = async () => fsx;
+        return fsx;
+    };
+    const collect = () => { const r = { resolved: [], errors: [] }; r.onResolved = i => r.resolved.push(i); r.onError = e => r.errors.push(e); return r; };
+
+    // (a) 快取快照一律忽略：0 回呼、不退訂；缺 metadata 同樣忽略
+    {
+        const fsx = setup({ fsData: fsLegacy });
+        const c = collect();
+        const stop = legacyMigration.subscribeLegacyRecovery(c.onResolved, c.onError);
+        ok(typeof stop === 'function', '恢復監聽：同步回傳 stop 函式');
+        await tick();
+        eq([fsx.onSnapshotCalls, fsx.paths, fsx.opts], [1, ['users/uid_director_1/data/substituteSystem'], [{ includeMetadataChanges: true }]], '恢復監聽：訂閱單一舊資料文件且帶 includeMetadataChanges');
+        fsx.push(snapOf(fsLegacy, true));
+        fsx.push({ exists: () => true, data: () => fsLegacy });
+        fsx.push(snapOf(null, undefined));
+        await tick();
+        eq([c.resolved.length, c.errors.length, fsx.unsubCalls], [0, 0, 0], '恢復監聽：fromCache 為 true／缺 metadata 的快照被忽略（0 回呼、不退訂）');
+        stop();
+        eq(fsx.unsubCalls, 1, '恢復監聽：手動 stop 會退訂');
+        stop();
+        eq(fsx.unsubCalls, 1, '恢復監聽：stop 可重複呼叫、只退訂一次');
+    }
+
+    // (b) 首筆伺服器快照：有雲端資料／文件不存在／雲端＋本機雙來源，皆自動退訂且形狀與 detectLegacyData 一致
+    for (const [label, fsData, lsData] of [['有雲端資料', fsLegacy, null], ['雲端文件不存在', null, null], ['雲端文件不存在但本機有資料', null, lsLegacy], ['雲端＋本機雙來源', fsLegacy, lsLegacy]]) {
+        const fsx = setup({ fsData, lsData });
+        const expected = await legacyMigration.detectLegacyData();
+        const c = collect();
+        legacyMigration.subscribeLegacyRecovery(c.onResolved, c.onError);
+        await tick();
+        fsx.push(snapOf(fsData, true));                       // 先來一筆快取，必須被忽略
+        eq(c.resolved.length, 0, `恢復監聽-${label}：先到的快取快照不觸發`);
+        fsx.push(snapOf(fsData, false));
+        eq(c.resolved.length, 1, `恢復監聽-${label}：首筆伺服器確認快照觸發一次 onResolved`);
+        eq(c.resolved[0], expected, `恢復監聽-${label}：輸出與 detectLegacyData() 完全一致`);
+        eq([c.resolved[0].status, c.resolved[0].retryable, c.resolved[0].firestoreFailed], ['ready', false, false], `恢復監聽-${label}：status ready`);
+        eq(fsx.unsubCalls, 1, `恢復監聽-${label}：收到後立即退訂`);
+        fsx.pushForce(snapOf(fsData, false));
+        fsx.pushForce(snapOf(fsData, false));
+        eq(c.resolved.length, 1, `恢復監聽-${label}：退訂後再推送不再回呼`);
+    }
+
+    // (c) 非同步取消競態：getFirestore 尚未完成即 stop → 不建立任何訂閱
+    {
+        const fsx = makeFakeFs();
+        useMocks({ firestoreLegacy: fsLegacy });
+        let release;
+        legacyMigration.__testHooks.getFirestore = () => new Promise(res => { release = () => res(fsx); });
+        const c = collect();
+        const stop = legacyMigration.subscribeLegacyRecovery(c.onResolved, c.onError);
+        await tick();
+        stop();
+        release();
+        await tick();
+        eq([fsx.onSnapshotCalls, fsx.unsubCalls, c.resolved.length], [0, 0, 0], '恢復監聽-取消競態：函式庫載入完成前已 stop，fs.onSnapshot 呼叫數為 0');
+    }
+
+    // (d) 同步回呼防 TDZ：onSnapshot 返回前同步推送伺服器快照，不拋錯且必定退訂
+    {
+        const fsx = setup({ fsData: fsLegacy });
+        fsx.syncPush = snapOf(fsLegacy, false);
+        const c = collect();
+        let threw = null;
+        try { legacyMigration.subscribeLegacyRecovery(c.onResolved, c.onError); await tick(); } catch (e) { threw = e; }
+        eq([threw, c.resolved.length, fsx.onSnapshotCalls, fsx.unsubCalls], [null, 1, 1, 1], '恢復監聽-同步回呼：不拋錯、回呼一次、訂閱必已退訂');
+        eq(c.errors.length, 0, '恢復監聽-同步回呼：無錯誤回呼');
+    }
+
+    // (e) 訂閱錯誤（permission-denied）：自動退訂並呼叫 onError，之後不再回呼
+    {
+        const fsx = setup({ fsData: fsLegacy });
+        const c = collect();
+        legacyMigration.subscribeLegacyRecovery(c.onResolved, c.onError);
+        await tick();
+        const err = Object.assign(new Error('denied'), { code: 'permission-denied' });
+        fsx.fail(err);
+        eq([c.errors.length, c.errors[0] === err, fsx.unsubCalls, c.resolved.length], [1, true, 1, 0], '恢復監聽-錯誤：permission-denied 先退訂再呼叫 onError');
+        fsx.pushForce(snapOf(fsLegacy, false));
+        eq(c.resolved.length, 0, '恢復監聽-錯誤：退訂後晚到的快照不回呼');
+    }
+
+    // (f) getFirestore 本身失敗 → onError；無 uid → 不建立訂閱
+    {
+        useMocks({ firestoreLegacy: fsLegacy });
+        legacyMigration.__testHooks.getFirestore = async () => { throw new Error('lib load failed'); };
+        const c = collect();
+        legacyMigration.subscribeLegacyRecovery(c.onResolved, c.onError);
+        await tick();
+        eq([c.errors.length, c.resolved.length], [1, 0], '恢復監聽：函式庫載入失敗回報 onError');
+        const fsx = makeFakeFs();
+        useMocks({ firestoreLegacy: fsLegacy, uid: null });
+        legacyMigration.__testHooks.getFirestore = async () => fsx;
+        const c2 = collect();
+        const stop2 = legacyMigration.subscribeLegacyRecovery(c2.onResolved, c2.onError);
+        await tick();
+        eq([typeof stop2, fsx.onSnapshotCalls], ['function', 0], '恢復監聽：無 uid 時回傳空 stop、不建立訂閱');
+    }
+
+    // (g) 備份與遷移完全不經 onSnapshot：離線嚴格中止不變式仍成立
+    {
+        const fsx = makeFakeFs();
+        const { dataSvc } = useMocks({ localStorageLegacy: lsLegacy, teachers: [{ teacherId: 't1', name: '甲師' }] });
+        legacyMigration.__testHooks.getFirestore = async () => fsx;
+        legacyMigration.__testHooks.readFirestoreLegacy = async () => { const e = new Error('offline'); e.code = 'unavailable'; throw e; };
+        let b = null, m = null;
+        try { await legacyMigration.getLegacyBackupPayload(); } catch (e) { b = e; }
+        try { await legacyMigration.migrateLegacyRecords(); } catch (e) { m = e; }
+        ok(b !== null && m !== null, '恢復監聽-不變式：離線時備份與遷移仍必須 reject');
+        eq([dataSvc._calls.createSubstituteRecord, fsx.onSnapshotCalls], [0, 0], '恢復監聽-不變式：0 寫入、備份與遷移不建立任何監聽');
+    }
+}
+
 console.log(`\n結果：通過 ${pass}，失敗 ${fail}`);
 
 /* ================================================================================
