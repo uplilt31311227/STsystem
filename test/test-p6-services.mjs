@@ -32,11 +32,18 @@ semesterState.setCurrentSemesterId('115-1');
 const asTeacher = (id = 't_wang', name = '王老師') => roleSvc.setCurrentIdentity({ uid: 'u_' + id, email: id + '@x', teacherId: id, name, role: 'teacher' });
 const asChief = () => roleSvc.setCurrentIdentity({ uid: 'u_chief', email: 'chief@x', teacherId: 't_chief', name: '組長', role: 'section_chief' });
 const reset = () => { F.docs.clear(); F.writes.length = 0; };
-const putReq = (id, over = {}) => F.docs.set(SCHEMA_PATHS.pendingDoc(id), {
+// 名冊（核准前的同意與身分一致性檢查會讀伺服器名冊）
+const putRoster = () => {
+    F.docs.set(SCHEMA_PATHS.teacherDoc('t_wang'), { name: '王老師', role: 'teacher' });
+    F.docs.set(SCHEMA_PATHS.teacherDoc('t_lin'), { name: '林老師', role: 'teacher' });
+};
+const putReq = (id, over = {}) => { putRoster(); F.docs.set(SCHEMA_PATHS.pendingDoc(id), {
     type: '調課', requestType: 'swap', status: 'pending_approval', date: '2026-12-04', weekday: '週五', period: '第三節', className: '801',
-    originalTeacher: '王老師', swapDate: '2026-12-11', swapWeekday: '週五', swapPeriod: '第二節', swapTeacher: '林老師',
-    initiatedBy: 't_wang', pendingConsentTeacherIds: [], swapConsents: {}, semesterId: '115-1', createdAt: '2026-11-14T00:00:00.000Z', ...over,
-});
+    originalTeacher: '王老師', originalTeacherId: 't_wang', swapDate: '2026-12-11', swapWeekday: '週五', swapPeriod: '第二節',
+    swapTeacher: '林老師', swapTeacherId: 't_lin',
+    initiatedBy: 't_wang', pendingConsentTeacherIds: [], swapConsents: { t_lin: { consentedAt: '2026-11-15T00:00:00.000Z' } },
+    semesterId: '115-1', createdAt: '2026-11-14T00:00:00.000Z', ...over,
+}); };
 const exists = (path) => F.docs.has(path);
 const P = (id) => SCHEMA_PATHS.pendingDoc(id);
 const wrote = (pred) => F.writes.some(pred);

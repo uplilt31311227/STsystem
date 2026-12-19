@@ -156,7 +156,9 @@ export function buildPendingRequestDocs(payload, semesterId, me) {
     else {
         const rawIds = (Array.isArray(payload.consentTeacherIds) && payload.consentTeacherIds.length)
             ? payload.consentTeacherIds : [payload.swapTeacherId || payload.requiredApproverId, ...(payload.additionalConsentTeacherIds || [])];
-        pendingConsentTeacherIds = [...new Set(rawIds.filter(Boolean))]; status = 'pending_swap_consent';
+        // v2.21：對方教師一律在名單內（對照 createRequest）
+        const partner = payload.swapTeacherId || payload.substituteTeacherId || null;
+        pendingConsentTeacherIds = [...new Set([partner, ...rawIds].filter(Boolean))]; status = 'pending_swap_consent';
     }
     const req = {
         ...payload, requestType, status, pendingConsentTeacherIds, swapConsents: {},

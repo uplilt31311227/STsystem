@@ -30,7 +30,7 @@ import { verifyNoAssignmentConflict, buildApprovalConflictMessage, buildAdminCre
 import { runWithRecordsGuard, assertSeqUnchanged } from './recordsGuard.js';
 import { checkBatchApprovable, checkBatchWithdrawable } from './batchDependency.js';
 import { filterSameBatch } from './batchGuard.js';
-import { checkApprovalSeparation } from './approvalPolicy.js';
+import { checkApprovalSeparation, checkConsentCoverage } from './approvalPolicy.js';
 import {
     LOG_ACTIONS,
     LOG_TARGET_TYPES,
@@ -264,8 +264,10 @@ export async function createRequest(payload) {
         const rawIds = (Array.isArray(payload.consentTeacherIds) && payload.consentTeacherIds.length)
             ? payload.consentTeacherIds
             : [payload.swapTeacherId || payload.requiredApproverId, ...(payload.additionalConsentTeacherIds || [])];
-        pendingConsentTeacherIds = [...new Set(rawIds.filter(Boolean))];
-        if (!pendingConsentTeacherIds.length) throw new Error('多重調課需至少一位需同意的教師');
+        // 對方教師一律在同意名單內（firestore.rules v2.21 要求；未帶 swapTeacherId 時以 substituteTeacherId 為對方）
+        const partner = payload.swapTeacherId || payload.substituteTeacherId || null;
+        if (!partner) throw new Error('多重調課申請缺少對方教師 ID：請確認對方教師已在教師名冊中');
+        pendingConsentTeacherIds = [...new Set([partner, ...rawIds].filter(Boolean))];
         status = REQUEST_STATUS.PENDING_SWAP_CONSENT;
     }
 
@@ -438,6 +440,25 @@ export async function approveRequest(reqId) {
         });
         const e = new Error(separation.reason);
         e.code = 'APPROVE_OWN_REQUEST';
+        throw e;
+    }
+    // 同意與身分一致性：申請上的教師 id 與姓名須與名冊一致，調課的對方教師須已同意（見 approvalPolicy.checkConsentCoverage）。
+    // 名冊一律讀伺服器，讀不到即中止（fail-closed）。
+    let roster;
+    try { roster = await dataSvc.listTeachersFromServer(); }
+    catch (cause) {
+        const e = new Error('核准前無法讀取教師名冊以確認同意紀錄，已中止，請稍後再試');
+        e.code = 'APPROVAL_VERIFY_FAILED'; e.cause = cause; throw e;
+    }
+    const coverage = checkConsentCoverage(normalizedPre, roster);
+    if (!coverage.ok) {
+        try {
+            await logger.log(LOG_ACTIONS.PERMISSION_DENIED, LOG_TARGET_TYPES.PENDING_REQUEST, reqId, {
+                reason: 'consent_mismatch', affectedTeacherIds: buildAffectedList(normalizedPre),
+            });
+        } catch (logErr) { console.warn('[V2] 寫入同意檢查攔截日誌失敗：', logErr); }
+        const e = new Error(`這筆申請無法核准：${coverage.reason}。為安全起見請駁回，並請教師確認後重新申請。`);
+        e.code = 'CONSENT_MISMATCH';
         throw e;
     }
 

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// STsystem V2 權限系統 Firestore 規則（v2.20（代課改雙簽：教師發起代課須經代課教師同意才進核准佇列）、v2.19（P10 code-review：config 通用主任規則排除 recordsLock 與 grade9，兩者只走專屬規則）、v2.18（LC-L7／LF-M8：紀錄與申請的學期歸屬改依日期推算，寫入窗口放寬為目前學期＋相鄰學期）、v2.17（P9 批次 A2：初始主任白名單在學校有正式主任後失效、platformAdmin 為全系統最高管理員、核准者職務分離）、v2.16（P9 批次 A：組長改教師檔欄位白名單、主任不可刪自己的教師檔、approver／發起人可刪 private/detail）、v2.15（P7：config/settlement 增加逐人超鐘點門檻欄位、config/grade9 九年級畢業設定）、v2.14（含 v2.13-A／B、v2.14 成立紀錄序號鎖，皆已納入本檔，P5／P6 未部署）— 身分與授權修補 + 三層角色 + 敏感欄位私有化 + 學期唯讀鎖 + 封存生命週期 + schoolId 反查目錄 + 多租戶開通 + 月結算設定開放 approver + 主任不可改自己的 role + 課表匯入版本紀錄 + 組長可刪除目前學期紀錄 + 開新學期原子建立課表 + 課表版本號）
+// STsystem V2 權限系統 Firestore 規則（v2.21（調課同意名單須含對方教師、同意名單不可重複、目前學期只能指向標準格式且未封存的學期、config/settlement 與 grade9 不可刪除）、v2.20（代課改雙簽：教師發起代課須經代課教師同意才進核准佇列）、v2.19（P10 code-review：config 通用主任規則排除 recordsLock 與 grade9，兩者只走專屬規則）、v2.18（LC-L7／LF-M8：紀錄與申請的學期歸屬改依日期推算，寫入窗口放寬為目前學期＋相鄰學期）、v2.17（P9 批次 A2：初始主任白名單在學校有正式主任後失效、platformAdmin 為全系統最高管理員、核准者職務分離）、v2.16（P9 批次 A：組長改教師檔欄位白名單、主任不可刪自己的教師檔、approver／發起人可刪 private/detail）、v2.15（P7：config/settlement 增加逐人超鐘點門檻欄位、config/grade9 九年級畢業設定）、v2.14（含 v2.13-A／B、v2.14 成立紀錄序號鎖，皆已納入本檔，P5／P6 未部署）— 身分與授權修補 + 三層角色 + 敏感欄位私有化 + 學期唯讀鎖 + 封存生命週期 + schoolId 反查目錄 + 多租戶開通 + 月結算設定開放 approver + 主任不可改自己的 role + 課表匯入版本紀錄 + 組長可刪除目前學期紀錄 + 開新學期原子建立課表 + 課表版本號）
 //
 // 設計原則：
 //   1. 兩條根路徑物理隔離
@@ -710,12 +710,23 @@ service cloud.firestore {
         && d.requestType in ['substitute', 'swap', 'multi_swap']
         && (d.requestType == 'substitute' ? d.get('type', '') == '代課' : d.get('type', '') in ['調課', 'swap'])
         && idList20(d.pendingConsentTeacherIds)
+        // v2.21：同意名單不可有重複 id（重複時同意人永遠無法完成同意，申請只能駁回）
+        && d.pendingConsentTeacherIds.toSet().size() == d.pendingConsentTeacherIds.size()
         && d.get('swapConsents', {}) is map && d.get('swapConsents', {}).size() <= 20
         && d.get('isSelfSwap', false) is bool
         && isRecentIsoString(d.createdAt)
         && (!('affectedTeacherIds' in d) || (d.affectedTeacherIds is list && d.affectedTeacherIds.size() <= 20
               && d.affectedTeacherIds.hasOnly([d.initiatedBy, d.get('requiredApproverId', ''), d.get('originalTeacherId', ''),
                    d.get('substituteTeacherId', ''), d.get('swapTeacherId', '')].concat(d.pendingConsentTeacherIds))));
+    }
+
+    // v2.21：調課的對方教師必須在同意名單內。對方＝swapTeacherId；未帶時以 substituteTeacherId 為對方
+    // （與前端 resolveApproverInfo 的 requiredApproverId 取法一致）。同意人更新只能把自己移出名單，
+    // 所以名單清空進入待核准時，對方必然已同意；核准端不必再比對。
+    function swapPartnerInList(d) {
+      let sw = d.get('swapTeacherId', null);
+      let partner = (sw is string && sw != '') ? sw : d.get('substituteTeacherId', null);
+      return partner is string && partner != '' && d.pendingConsentTeacherIds.hasAny([partner]);
     }
 
     // pendingRequests create 的教師分支：發起人必須是本人 + 狀態機初始狀態（Phase 3 既有規則，
@@ -742,6 +753,7 @@ service cloud.firestore {
             && d.pendingConsentTeacherIds.size() > 0
             // 同意名單不可含發起人本人（封掉「自列唯一同意人再自我同意」跳過對方同意）
             && !d.pendingConsentTeacherIds.hasAny([d.initiatedBy])
+            && swapPartnerInList(d)
           )
         );
     }
@@ -1037,6 +1049,19 @@ service cloud.firestore {
                 || request.resource.data.get('directorEstablished', false) == true));
     }
 
+    // v2.21：config/main.currentSemester 只能維持原值，或改成標準格式（如 115-1）且尚未封存的學期；
+    // 既有值不可移除。指向已封存或非法的學期會讓 canWriteSemester 對所有寫入失效。
+    function currentSemesterOk(schoolId, docId) {
+      let nd = request.resource.data;
+      let old = resource == null ? null : resource.data.get('currentSemester', null);
+      return docId != 'main'
+        || (!('currentSemester' in nd)
+            ? old == null
+            : (nd.currentSemester == old
+               || (nd.currentSemester is string && nd.currentSemester.matches('^[0-9]{2,3}-[12]$')
+                   && !exists(/databases/$(database)/documents/schools/$(schoolId)/archives/$(nd.currentSemester)))));
+    }
+
     // ================ V2: schools/{schoolId} ================
 
     match /schools/{schoolId} {
@@ -1061,9 +1086,11 @@ service cloud.firestore {
         // （刪掉再重建就能重開白名單）。旗標只可由 Admin 腳本（owner 憑證，不受 rules）重設。
         // v2.19：通用規則排除 recordsLock 與 grade9——這兩份文件有專屬規則（序號只能 +1、grade9 欄位白名單），
         // 否則主任可經由本條把 seq 寫成任意值（含回退）或不經白名單寫 grade9。
-        allow create, update: if isDirector(schoolId) && docId != 'settlement' && docId != 'recordsLock' && docId != 'grade9' && directorFlagKept(docId);
+        allow create, update: if isDirector(schoolId) && docId != 'settlement' && docId != 'recordsLock' && docId != 'grade9' && directorFlagKept(docId)
+          && currentSemesterOk(schoolId, docId);
         // v2.19：delete 也排除 recordsLock，否則可「刪除再以 seq=1 重建」回退序號（前端沒有刪除 recordsLock 的路徑）。
-        allow delete: if isDirector(schoolId) && docId != 'recordsLock'
+        // v2.21：settlement（月結算設定）與 grade9（九年級畢業設定）也不可刪除，只能經專屬規則改寫（前端沒有刪除路徑）。
+        allow delete: if isDirector(schoolId) && !(docId in ['recordsLock', 'settlement', 'grade9'])
           && (docId != 'main' || resource.data.get('directorEstablished', false) != true);
         // v2.14（P6）：成立紀錄的序號鎖（見檔頭第 15 點，含涵蓋範圍與例外）。approver 可寫；seq 只能從無到 1、之後每次剛好加 1。
         // 本規則不檢查「新增紀錄是否同交易遞增 seq」，那是前端協定；教師自我調課、備份還原、舊資料遷移不遞增 seq。

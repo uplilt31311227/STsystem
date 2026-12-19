@@ -506,11 +506,18 @@ semesterState.setCurrentSemesterId('115-1');
 const realLog = console.log, realWarn = console.warn, realErr = console.error;
 const quiet = () => { console.log = () => {}; console.warn = () => {}; console.error = () => {}; };
 const loud = () => { console.log = realLog; console.warn = realWarn; console.error = realErr; };
-const putReq = (id, date = '2026-12-04', swapDate = '2026-12-11') => F.docs.set(SCHEMA_PATHS.pendingDoc(id), {
-    type: '調課', requestType: 'swap', status: 'pending_approval', date, weekday: '週五', period: '第三節', className: '801',
-    originalTeacher: '王老師', swapDate, swapWeekday: '週五', swapPeriod: '第二節', swapTeacher: '林老師',
-    initiatedBy: 't_wang', pendingConsentTeacherIds: [], swapConsents: {}, semesterId: '115-1', createdAt: '2026-11-14T00:00:00.000Z',
-});
+const putReq = (id, date = '2026-12-04', swapDate = '2026-12-11') => {
+    // 核准前的同意與身分一致性檢查會讀伺服器名冊
+    F.docs.set(SCHEMA_PATHS.teacherDoc('t_wang'), { name: '王老師', role: 'teacher' });
+    F.docs.set(SCHEMA_PATHS.teacherDoc('t_lin'), { name: '林老師', role: 'teacher' });
+    F.docs.set(SCHEMA_PATHS.pendingDoc(id), {
+        type: '調課', requestType: 'swap', status: 'pending_approval', date, weekday: '週五', period: '第三節', className: '801',
+        originalTeacher: '王老師', originalTeacherId: 't_wang', swapDate, swapWeekday: '週五', swapPeriod: '第二節',
+        swapTeacher: '林老師', swapTeacherId: 't_lin',
+        initiatedBy: 't_wang', pendingConsentTeacherIds: [], swapConsents: { t_lin: { consentedAt: '2026-11-15T00:00:00.000Z' } },
+        semesterId: '115-1', createdAt: '2026-11-14T00:00:00.000Z',
+    });
+};
 
 await suite.case('F1 核准時讀私有明細失敗：中止核准、不建立紀錄、申請維持待核准（公假不會被當成沒有假別）', async () => {
     quiet();

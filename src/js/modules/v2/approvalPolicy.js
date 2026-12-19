@@ -8,6 +8,7 @@
  *   - 駁回不受限。
  * 純函式、無瀏覽器依賴，由 test/test-p9-authz.mjs 測試。
  */
+import { normalizeTeacherName } from '../teacherName.js';
 
 /** 這筆申請是否為「自我調課、不牽涉其他教師」（initiatorId 為發起人／核准者本人的 id）。 */
 export function isSelfOnlyRequest(req, initiatorId) {
@@ -42,4 +43,46 @@ export function checkApprovalSeparation(req, identity) {
         ok: false,
         reason: '這是您自己發起的申請，為落實職務分離，不能由您本人核准，請另一位組長或主任核准。',
     };
+}
+
+const normName = (s) => normalizeTeacherName(s);
+
+/**
+ * 核准前的同意與身分一致性檢查（純函式，由 test/test-consent-coverage.mjs 測試）。
+ *   1. 申請上每位教師的 teacherId 都必須在名冊中，且名冊姓名與申請上的姓名一致
+ *      （核准者在待辦卡上看到的是姓名，紀錄與月結算也依姓名；id 與姓名不一致時不可核准）。
+ *   2. 調課的對方教師有姓名就必須有 swapTeacherId（代課不要求：v2.20 之前的代課教師可能不在名冊、沒有 id；
+ *      v2.20 起由 rules 保證代課申請一定帶 substituteTeacherId，與姓名的一致性由第 1 點檢查）。
+ *   3. 調課／多重調課：對方教師必須已在同意紀錄（swapConsents）中。
+ *      代課不檢查同意紀錄：v2.20 之前的代課為單簽、沒有同意紀錄；之後的代課由 rules 保證同意名單恰為代課教師。
+ *      缺 requestType 的舊資料只做第 1、2 點。
+ * @param {object} req 申請（normalizeLegacyRequest 後）
+ * @param {Array<{teacherId:string, name:string}>} roster 伺服器名冊
+ * @returns {{ok: boolean, reason: string}}
+ */
+export function checkConsentCoverage(req, roster) {
+    // 自我調課且不牽涉其他教師（與職務分離的例外同一判斷）：沒有需要同意或比對的他人
+    if (isSelfOnlyRequest(req, req?.originalTeacherId)) return { ok: true, reason: '' };
+    const byId = new Map((roster || []).map(t => [t.teacherId, normName(t.name)]));
+    const fail = (reason) => ({ ok: false, reason });
+    const pairs = [
+        ['原任課教師', req?.originalTeacher, req?.originalTeacherId],
+        ['代課教師', req?.substituteTeacher, req?.substituteTeacherId],
+        ['調課對方教師', req?.swapTeacher, req?.swapTeacherId],
+    ];
+    for (const [label, name, id] of pairs) {
+        if (!id) continue;
+        if (!byId.has(id)) return fail(`${label}不在目前的教師名冊中`);
+        if (byId.get(id) !== normName(name)) return fail(`${label}的姓名與名冊不一致`);
+    }
+    const type = req?.requestType;
+    const isSwapType = type === 'swap' || type === 'multi_swap' || (!type && req?.type === '調課');
+    if (isSwapType && normName(req?.swapTeacher) && !req?.swapTeacherId) return fail('調課對方教師沒有對應的教師帳號資料');
+    if (type === 'swap' || type === 'multi_swap') {
+        const partner = req.swapTeacherId || req.substituteTeacherId;
+        if (!partner) return fail('調課對方教師沒有對應的教師帳號資料');
+        const consents = (req.swapConsents && typeof req.swapConsents === 'object') ? req.swapConsents : {};
+        if (!Object.prototype.hasOwnProperty.call(consents, partner)) return fail('調課對方教師沒有同意紀錄');
+    }
+    return { ok: true, reason: '' };
 }

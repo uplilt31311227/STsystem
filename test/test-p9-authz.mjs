@@ -73,11 +73,14 @@ check('按鈕：被限制時核准鈕 disabled 並顯示原因（已跳脫）、
 /* ===================== approveRequest 守門 ===================== */
 const asChief = () => roleSvc.setCurrentIdentity({ uid: 'u_chief', email: 'c@x', teacherId: 't_chief', name: '組長', role: 'section_chief' });
 const asPlatform = () => roleSvc.setCurrentIdentity({ uid: 'u_pa', email: 'pa@x', teacherId: 'u_pa', name: '平台管理員', role: 'director', isPlatformAdmin: true });
-const putReq = (id, over = {}) => F.docs.set(P(id), {
+const putRoster = () => {   // 核准前的同意與身分一致性檢查會讀伺服器名冊
+    for (const [id, name] of [['t_wang', '王老師'], ['t_lin', '林老師'], ['t_chief', '組長']]) F.docs.set(SCHEMA_PATHS.teacherDoc(id), { name, role: 'teacher' });
+};
+const putReq = (id, over = {}) => (putRoster(), F.docs.set(P(id), {
     type: '代課', requestType: 'substitute', status: 'pending_approval', date: '2026-12-04', weekday: '週五', period: '第三節', className: '801',
     originalTeacher: '王老師', substituteTeacher: '林老師', originalTeacherId: 't_wang', substituteTeacherId: 't_lin',
     initiatedBy: 't_wang', pendingConsentTeacherIds: [], swapConsents: {}, semesterId: '115-1', createdAt: '2026-11-14T00:00:00.000Z', ...over,
-});
+}));
 const wroteRecord = () => F.writes.some(w => w.path.includes('/substituteRecords/'));
 
 reset(); asChief();

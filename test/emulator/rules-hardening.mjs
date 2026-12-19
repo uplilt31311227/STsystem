@@ -47,8 +47,10 @@ await suite.case('H-1b 申請 pendingConsentTeacherIds：元素 40KB 字串／�
     denied(await pend(d => ({ ...d, pendingConsentTeacherIds: Array.from({ length: 20 }, (_, i) => 'y'.repeat(40000) + i) }), t1, 'swap'), 'R6-4 20×40KB');
     denied(await pend(d => ({ ...d, pendingConsentTeacherIds: [{ x: 1 }] }), t1, 'swap'), 'R6-5 元素為 map');
     denied(await pend(d => ({ ...d, pendingConsentTeacherIds: [t2.teacherId, 'a"b<c'] }), t1, 'swap'), '元素含 < > "');
-    const twenty = ids(20, 'tch_c_');
-    allowed(await pend(d => ({ ...d, requestType: 'multi_swap', pendingConsentTeacherIds: twenty, affectedTeacherIds: [t1.teacherId, ...twenty.slice(0, 5)] }), t1, 'swap'), '20 位同意人（含 affectedTeacherIds）');
+    // v2.21：同意名單須含對方教師（swapTeacherId），20 位＝對方＋19 位
+    const twentyWith = (d) => [d.swapTeacherId, ...ids(19, 'tch_c_')];
+    allowed(await pend(d => { const l = twentyWith(d); return { ...d, requestType: 'multi_swap', pendingConsentTeacherIds: l, affectedTeacherIds: [t1.teacherId, ...l.slice(0, 5)] }; }, t1, 'swap'), '20 位同意人（含對方教師與 affectedTeacherIds）');
+    denied(await pend(d => ({ ...d, requestType: 'multi_swap', pendingConsentTeacherIds: ids(20, 'tch_c_') }), t1, 'swap'), '20 位同意人但不含對方教師');
 });
 
 /* ===================== H-1c private allowedTeacherIds 元素 ===================== */

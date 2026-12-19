@@ -346,7 +346,7 @@ function buildCases({ A, B, C, D, P }) {
                 initiatedBy: A.teacherId, initiatedByName: A.label,
                 pendingConsentTeacherIds: [B.teacherId, C.teacherId], swapConsents: {}, createdAt: nowIso(),
                 type: '調課', date: '2026-08-05', period: '第三節', className: '7年3班',
-                originalTeacherId: A.teacherId,
+                originalTeacherId: A.teacherId, swapTeacherId: B.teacherId,   // v2.21：同意名單須含對方教師
             },
         }],
     });
@@ -710,7 +710,7 @@ function buildCases({ A, B, C, D, P }) {
                 kind: 'create', label: '(setup 建立合法 swap 請求)', collectionPath: col.pending, docId: docId.reqAttack8, expect: 'ALLOW', idToken: A.idToken,
                 data: {
                     requestType: 'swap', status: 'pending_swap_consent', type: '調課',
-                    initiatedBy: A.teacherId, initiatedByName: A.label,
+                    initiatedBy: A.teacherId, initiatedByName: A.label, swapTeacherId: B.teacherId,
                     pendingConsentTeacherIds: [B.teacherId], swapConsents: {}, createdAt: nowIso(),
                     date: '2026-08-08', period: '第六節', className: '7年2班',
                 },
@@ -729,7 +729,7 @@ function buildCases({ A, B, C, D, P }) {
                 kind: 'create', label: '(setup 建立合法 swap 請求)', collectionPath: col.pending, docId: docId.reqAttack9, expect: 'ALLOW', idToken: A.idToken,
                 data: {
                     requestType: 'swap', status: 'pending_swap_consent', type: '調課',
-                    initiatedBy: A.teacherId, initiatedByName: A.label,
+                    initiatedBy: A.teacherId, initiatedByName: A.label, swapTeacherId: B.teacherId,
                     pendingConsentTeacherIds: [B.teacherId], swapConsents: {}, createdAt: nowIso(),
                     date: '2026-08-09', period: '第七節', className: '7年3班',
                 },
