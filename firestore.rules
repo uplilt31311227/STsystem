@@ -351,6 +351,8 @@ service cloud.firestore {
       return data.keys().hasOnly(['schoolName', 'currentSemester', 'initialAdminEmails', 'createdAt', 'updatedAt'])
         && data.schoolName is string && data.schoolName.size() > 0 && data.schoolName.size() < 100
         && data.currentSemester is string
+        // v2.21：新學校的目前學期須為標準格式（如 115-1），否則該校所有依學期的寫入都會失效
+        && data.currentSemester.matches('^[0-9]{2,3}-[12]$')
         && data.initialAdminEmails is list && data.initialAdminEmails.size() == 1
         && data.initialAdminEmails[0] is string
         && data.createdAt is string && data.updatedAt is string;
@@ -1050,13 +1052,14 @@ service cloud.firestore {
     }
 
     // v2.21：config/main.currentSemester 只能維持原值，或改成標準格式（如 115-1）且尚未封存的學期；
-    // 既有值不可移除。指向已封存或非法的學期會讓 canWriteSemester 對所有寫入失效。
+    // 既有值不可移除；主任建立（含刪除後重建）config/main 時必須帶。指向已封存、非法或缺少的學期
+    // 會讓 canWriteSemester 對所有寫入失效。新學校由 platformAdmin 建立，走 isValidNewSchoolConfigWrite。
     function currentSemesterOk(schoolId, docId) {
       let nd = request.resource.data;
       let old = resource == null ? null : resource.data.get('currentSemester', null);
       return docId != 'main'
         || (!('currentSemester' in nd)
-            ? old == null
+            ? (resource != null && old == null)
             : (nd.currentSemester == old
                || (nd.currentSemester is string && nd.currentSemester.matches('^[0-9]{2,3}-[12]$')
                    && !exists(/databases/$(database)/documents/schools/$(schoolId)/archives/$(nd.currentSemester)))));

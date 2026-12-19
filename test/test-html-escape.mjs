@@ -347,10 +347,11 @@ const logConsole = console.log; console.log = () => {};
     // 核准：複製申請內容進紀錄時，剔除 reqId／recordId；保留 id
     roleSvc.setCurrentIdentity({ teacherId: 'tch_dir', name: '主任', role: 'director' });
     F.writes.length = 0;
+    F.docs.set(`${base}/teachers/tch_a`, { name: '甲', role: 'teacher' });   // 核准前會以伺服器名冊比對教師
     F.docs.set(`${base}/pendingRequests/req_ap`, {
         ...evil, requestType: 'substitute', status: 'pending_approval', semesterId: 's1', createdAt: '2026-01-01',
         initiatedBy: 'tch_a', type: '代課', date: '2026-11-10', period: '第一節', className: '801',
-        originalTeacher: '甲', substituteTeacher: '乙', pendingConsentTeacherIds: [], swapConsents: {},
+        originalTeacher: '甲', originalTeacherId: 'tch_a', substituteTeacher: '乙', pendingConsentTeacherIds: [], swapConsents: {},
     });
     let approveErr = null;
     try { await reqSvc.approveRequest('req_ap'); } catch (e) { approveErr = e; }

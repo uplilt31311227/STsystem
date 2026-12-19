@@ -61,8 +61,9 @@ const normName = (s) => normalizeTeacherName(s);
  * @returns {{ok: boolean, reason: string}}
  */
 export function checkConsentCoverage(req, roster) {
-    // 自我調課且不牽涉其他教師（與職務分離的例外同一判斷）：沒有需要同意或比對的他人
-    if (isSelfOnlyRequest(req, req?.originalTeacherId)) return { ok: true, reason: '' };
+    // 自我調課且不牽涉其他教師（與職務分離的例外同一判斷，以發起人為準）：沒有需要同意或比對的他人。
+    // 不可用 originalTeacherId 判斷：該欄位由發起人填寫，發起人與原任課教師不同時不算自我調課。
+    if (isSelfOnlyRequest(req, req?.initiatedBy)) return { ok: true, reason: '' };
     const byId = new Map((roster || []).map(t => [t.teacherId, normName(t.name)]));
     const fail = (reason) => ({ ok: false, reason });
     const pairs = [
@@ -70,10 +71,12 @@ export function checkConsentCoverage(req, roster) {
         ['代課教師', req?.substituteTeacher, req?.substituteTeacherId],
         ['調課對方教師', req?.swapTeacher, req?.swapTeacherId],
     ];
+    // 原任課教師有姓名就必須有 id（教師發起的申請，原任課教師一定是名冊中的本人），否則無從比對
+    if (normName(req?.originalTeacher) && !req?.originalTeacherId) return fail('原任課教師沒有對應的教師帳號資料');
     for (const [label, name, id] of pairs) {
         if (!id) continue;
-        if (!byId.has(id)) return fail(`${label}不在目前的教師名冊中`);
-        if (byId.get(id) !== normName(name)) return fail(`${label}的姓名與名冊不一致`);
+        if (!byId.has(id)) return fail(`${label}不在目前的教師名冊中（可能已被刪除）`);
+        if (byId.get(id) !== normName(name)) return fail(`${label}的姓名與名冊不一致（若是申請後才在教師管理改名，也會出現此情形）`);
     }
     const type = req?.requestType;
     const isSwapType = type === 'swap' || type === 'multi_swap' || (!type && req?.type === '調課');

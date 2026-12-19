@@ -213,6 +213,7 @@ export async function run(ctx) {
         // 前置若靜默失敗，下面的 denied() 會因為錯誤的理由通過（假綠燈）。
         allowed(await createDoc(P.pending, 'zz_case_consent2', baseReq({
             type: '調課', requestType: 'swap', status: 'pending_swap_consent',
+            swapTeacher: t2.name, swapTeacherId: t2.teacherId,   // v2.21：同意名單須含對方教師
             pendingConsentTeacherIds: [t2.teacherId],
         }), { idToken: t1.idToken }), '前置：建立待同意的調課申請');
 

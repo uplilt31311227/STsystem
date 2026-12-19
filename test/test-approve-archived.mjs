@@ -27,10 +27,14 @@ const F = (globalThis.__fake ||= { docs: new Map(), writes: [] });
 const base = 'schools/inhu';
 semesterState.setCurrentSemesterId('115-1');
 roleSvc.setCurrentIdentity({ teacherId: 'tch_dir', name: '主任', role: 'director' });
+// 核准前的同意與身分一致性檢查會讀伺服器名冊
+F.docs.set(`${base}/teachers/tch_a`, { name: '甲', role: 'teacher' });
+F.docs.set(`${base}/teachers/tch_b`, { name: '乙', role: 'teacher' });
 const seedReq = (id, date) => F.docs.set(`${base}/pendingRequests/${id}`, {
     requestType: 'substitute', status: 'pending_approval', semesterId: '115-1', createdAt: '2026-11-01T00:00:00.000Z',
     initiatedBy: 'tch_a', initiatedByName: '甲', type: '代課', date, period: '第一節', className: '801',
-    originalTeacher: '甲', substituteTeacher: '乙', pendingConsentTeacherIds: [], swapConsents: {},
+    originalTeacher: '甲', originalTeacherId: 'tch_a', substituteTeacher: '乙', substituteTeacherId: 'tch_b',
+    pendingConsentTeacherIds: [], swapConsents: {},
 });
 const approve = async (id) => { F.writes.length = 0; try { await reqSvc.approveRequest(id); return { err: null }; } catch (e) { return { err: e }; } };
 

@@ -9,7 +9,7 @@
  *
  * 用法：先 npm run emu，再 node test/emulator/rules-v221.mjs（會清空並重建 emulator 資料）
  */
-import { createDoc, getDoc, setDoc, mergeDoc, deleteDoc, mustSetDoc } from './emu-client.mjs';
+import { createDoc, getDoc, setDoc, mergeDoc, deleteDoc, mustSetDoc, signIn } from './emu-client.mjs';
 import { Suite, allowed, denied, eq } from '../scenarios/harness.mjs';
 import { setup, P, as, iso, buildPending } from './kit.mjs';
 
@@ -96,6 +96,25 @@ await suite.case('D 主任刪除 config/settlement、config/grade9 → DENY；�
     allowed(await getDoc(SET), 'settlement 仍在');
     allowed(await getDoc(G9), 'grade9 仍在');
     allowed(await deleteDoc(`schools/${SCHOOL}/config/misc`, as(dir)), '刪一般設定文件');
+});
+
+/* ===================== E. config/main 重建與新學校建立 ===================== */
+await suite.case('E 主任重建 config/main（刪除後）不帶 currentSemester → DENY；帶標準格式 → ALLOW', async () => {
+    const saved = (await getDoc(CFG)).data;
+    await deleteDoc(CFG);   // 管理權限刪除，模擬「刪除後重建」
+    const { currentSemester, ...rest } = saved;
+    denied(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, updatedAt: iso() }, as(dir)), '重建時缺 currentSemester');
+    denied(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, currentSemester: 'abc', updatedAt: iso() }, as(dir)), '重建時格式錯誤');
+    allowed(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, currentSemester, updatedAt: iso() }, as(dir)), '重建時帶原學期');
+    await mustSetDoc(CFG, saved);
+});
+await suite.case('E 平台管理員建立新學校 config/main：currentSemester 格式錯誤 → DENY；標準格式 → ALLOW', async () => {
+    const pa = await signIn('platform.admin@demo.test');
+    const sid = `zz_v221_${Date.now()}`;
+    const body = (cs) => ({ schoolName: '測試學校', currentSemester: cs, initialAdminEmails: ['zz_v221_admin@example.com'], createdAt: iso(), updatedAt: iso() });
+    denied(await createDoc(`schools/${sid}/config`, 'main', body('abc'), { idToken: pa.idToken }), '格式 abc');
+    denied(await createDoc(`schools/${sid}/config`, 'main', body('115-3'), { idToken: pa.idToken }), '格式 115-3');
+    allowed(await createDoc(`schools/${sid}/config`, 'main', body('115-1'), { idToken: pa.idToken }), '標準格式 115-1');
 });
 
 suite.print();

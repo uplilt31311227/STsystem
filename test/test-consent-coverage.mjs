@@ -67,7 +67,14 @@ check('代課：代課教師不在名冊、沒有 id（校外代課）→ 可核
 check('舊資料缺 requestType 的調課：有 id 即可，不檢查同意紀錄', ok(checkConsentCoverage(swap({ requestType: undefined, swapConsents: {} }), ROSTER)));
 check('舊資料缺 requestType 的調課：有對方姓名但沒有 id → 不可', no(checkConsentCoverage(swap({ requestType: undefined, swapTeacherId: null, swapConsents: {} }), ROSTER)));
 check('自我調課且不牽涉他人 → 可核准（不需名冊）',
-    ok(checkConsentCoverage({ isSelfSwap: true, originalTeacherId: 'u_pa', swapTeacherId: 'u_pa', substituteTeacherId: null, pendingConsentTeacherIds: [], requiredApproverId: null, originalTeacher: '平台管理員', swapTeacher: '平台管理員' }, [])));
+    ok(checkConsentCoverage({ isSelfSwap: true, initiatedBy: 'u_pa', originalTeacherId: 'u_pa', swapTeacherId: 'u_pa', substituteTeacherId: null, pendingConsentTeacherIds: [], requiredApproverId: null, originalTeacher: '平台管理員', swapTeacher: '平台管理員' }, [])));
+
+check('標成自我調課但發起人不是原任課教師 → 仍完整檢查（姓名不符即不可）',
+    no(checkConsentCoverage({ type: '調課', requestType: 'swap', isSelfSwap: true, initiatedBy: 't_a',
+        originalTeacher: '王大明', originalTeacherId: 't_b', swapTeacher: '林小華', swapTeacherId: 't_b',
+        pendingConsentTeacherIds: [], requiredApproverId: null, swapConsents: consent('t_b') }, ROSTER), /原任課教師的姓名與名冊不一致/));
+check('原任課教師有姓名但沒有 id → 不可', no(checkConsentCoverage(sub({ originalTeacherId: null }), ROSTER), /原任課教師沒有對應的教師帳號資料/));
+check('姓名不符時訊息提示可能是事後改名', /改名/.test(checkConsentCoverage(sub({ substituteTeacherId: 't_c' }), ROSTER).reason));
 
 /* ===== approveRequest 串接 ===== */
 console.log('=== approveRequest 串接 ===');
