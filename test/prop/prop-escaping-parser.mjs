@@ -1,7 +1,7 @@
 /**
  * 屬性測試：HTML 跳脫、safeUrl、批次依賴、案件文字規則
  *
- * 對應歷史 bug（commit 短 hash 為修正該 bug 的提交）：
+ * 對應歷史 bug：
  *   [safeUrl與批次]  safeUrl 控制字元繞過、批次回滾計數、批次撤回忽略自我調課
  *   [HTML跳脫]  前端輸出全面跳脫、文件 ID 不被資料欄位覆蓋、檔名非法字元
  *   [XSS封堵]  封堵前端 XSS（同 [HTML跳脫] 的 escapeHtml／htmlRows 性質）

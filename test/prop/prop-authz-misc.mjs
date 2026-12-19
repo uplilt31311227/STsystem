@@ -1,7 +1,7 @@
 /**
  * 屬性測試：核准職務分離、調課淨結果、V2 轉址、管理腳本旗標護欄
  *
- * 對應歷史 bug（commit 短 hash 為修正該 bug 的提交）：
+ * 對應歷史 bug：
  *   [職務分離]  核准者不可核准自己發起的申請（前端 approvalPolicy 與 rules isOwnRequestBlocked 對拍）
  *   [調課淨結果]     多重調課改以整批「淨結果」產生調課單（pdfGenerator.computeSwapNetMoves）
  *   [V2轉址]     V2 轉址與 envDetector.isV2Enabled 判斷一致、轉址保留路徑／參數／hash
@@ -38,7 +38,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /* ════════════════════════════════════════════════════════════════
  * [職務分離]：前端 checkApprovalSeparation vs. rules isOwnRequestBlocked 的獨立 JS oracle
- * 定義域：initiatedBy 為非空字串（缺值／空字串另有前端專屬規則，見下方獨立斷言）
+ * 定義域：initiatedBy 為非空字串（缺值／空字串另有前端專屬規則，見 test/test-p9-authz.mjs 約 :58-64 的獨立斷言）
  * ════════════════════════════════════════════════════════════════ */
 // rules（firestore.rules isSelfOnlyRequest／isOwnRequestBlocked）逐字翻成 JS
 function rulesSelfOnly(od, id) {
