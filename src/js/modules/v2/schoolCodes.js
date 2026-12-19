@@ -24,7 +24,7 @@ export function normalizeQuery(s) {
 /** 代碼 → schoolId（先查別名表，否則小寫代碼）。 */
 export function schoolIdForCode(code) {
     const c = String(code ?? '').trim().toLowerCase();
-    return SCHOOL_ID_ALIASES[c] || c;
+    return Object.hasOwn(SCHOOL_ID_ALIASES, c) ? SCHOOL_ID_ALIASES[c] : c;
 }
 
 /** schoolId → MOE 代碼（反查別名；一般情況 schoolId 即代碼）。 */

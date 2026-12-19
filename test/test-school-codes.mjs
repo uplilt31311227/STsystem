@@ -84,6 +84,8 @@ eq(searchSchools(R, '183500').map(s => s.c), ['183500', '183500x', '999001'], '�
 /* ---- 別名 ---- */
 eq(schoolIdForCode('183511'), 'inhu', '183511 → inhu');
 eq(schoolIdForCode('011301A'), '011301a', '其他代碼小寫');
+eq(schoolIdForCode('tostring'), 'tostring', '查不到的代碼原樣回傳');
+ok(typeof schoolIdForCode('tostring') === 'string', '別名查詢結果為字串');
 eq(codeForSchoolId('inhu'), '183511', 'inhu 反查代碼');
 eq(findSchoolById(L, 'inhu')?.n, '市立內湖國中', 'findSchoolById 經別名');
 eq(findSchoolById(L, 'nonexistent'), null, 'findSchoolById 查無');
