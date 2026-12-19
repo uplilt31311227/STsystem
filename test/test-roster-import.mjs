@@ -37,6 +37,9 @@ function makeMockDataSvc(initialTeachers = []) {
         async listTeachers() {
             return Array.from(store.values()).map(t => ({ ...t }));
         },
+        async listTeachersFromServer() {
+            return Array.from(store.values()).map(t => ({ ...t }));
+        },
         async createTeacher({ name, email = null, domains = [], homeroomClass = '', role = 'teacher' }) {
             calls.createTeacher++;
             const teacherId = `tch_mock_${seq++}`;

@@ -293,6 +293,14 @@ export async function findTeacherByEmail(email) {
     return teachers.find(t => (t.email || '').toLowerCase().trim() === normalized) || null;
 }
 
+/** 同 findTeacherByEmail，但名冊只讀伺服器；讀不到即丟錯（給寫入前的 email 衝突判斷用）。 */
+export async function findTeacherByEmailFromServer(email) {
+    if (!email) return null;
+    const normalized = email.toLowerCase().trim();
+    const teachers   = await listTeachersFromServer();
+    return teachers.find(t => (t.email || '').toLowerCase().trim() === normalized) || null;
+}
+
 /* ===== Email Index（首登 email → teacherId 配對，Stage 0 §3.4a） =====
  * schools/{schoolId}/emailIndex/{emailKey}：emailKey = 教師登入 email 小寫。
  * 文件只有 { teacherId }，不含姓名等個資。規則只開放 get（查自己那一份），不開放 list，

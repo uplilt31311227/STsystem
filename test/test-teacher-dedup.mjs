@@ -39,11 +39,31 @@ async function throwsWith(fn, needle, label) {
 function makeMockDataSvc(initialTeachers = []) {
     let seq = 1;
     const store = new Map(initialTeachers.map(t => [t.teacherId, { ...t }]));
-    const calls = { createTeacher: 0, deleteTeacher: 0 };
+    const calls = { createTeacher: 0, deleteTeacher: 0, updateTeacher: 0 };
+    const state = { offline: false };
+    const needServer = () => { if (state.offline) throw new Error('offline'); };
     return {
+        _state: state,
+        async listTeachersFromServer() {
+            needServer();
+            return Array.from(store.values()).map(t => ({ ...t }));
+        },
+        async findTeacherByEmailFromServer(email) {
+            needServer();
+            const n = email.toLowerCase().trim();
+            return Array.from(store.values()).find(t => (t.email || '') === n) || null;
+        },
+        async updateTeacher(id, patch) {
+            calls.updateTeacher++;
+            const t = { ...store.get(id), ...patch };
+            store.set(id, t);
+            return { ...t };
+        },
         _store: store,
         _calls: calls,
         async listTeachers() {
+            // 離線時 getDocs 會靜默回殘缺（空）的本機快取
+            if (state.offline) return [];
             return Array.from(store.values()).map(t => ({ ...t }));
         },
         async getTeacher(id) {
@@ -161,6 +181,47 @@ console.log('=== createTeacher 防重 ===');
     // 回滾後同一個姓名必須能再次建立，否則使用者會被永久卡住
     const again = await teacherMgr.createTeacher({ name: '待回滾教師' });
     ok(!!again.teacherId, '回滾後同名可重新建立');
+}
+
+/* ============================================================ */
+console.log('=== 名冊去重讀伺服器 ===');
+
+const OFFLINE_MSG = '無法連線到伺服器確認教師名冊';
+
+// (i) 伺服器讀取失敗 → 四個入口都不寫入且丟錯
+{
+    const { svc, log } = useMocks([{ teacherId: 'tch_a', name: '方小生', email: 'a@example.com', role: 'teacher' }]);
+    svc._state.offline = true;
+    await throwsWith(() => teacherMgr.createTeacher({ name: '新人甲' }), OFFLINE_MSG, '離線 createTeacher 丟錯');
+    await throwsWith(() => teacherMgr.importFromLegacyTeachers([{ name: '新人乙' }]), OFFLINE_MSG, '離線 importFromLegacyTeachers 丟錯');
+    await throwsWith(() => teacherMgr.importRosterCsv([{ 姓名: '新人丙' }]), OFFLINE_MSG, '離線 importRosterCsv 丟錯');
+    await throwsWith(() => teacherMgr.importRosterCsv([{ 姓名: '新人丙' }], { dryRun: true }), OFFLINE_MSG, '離線 importRosterCsv dryRun 丟錯');
+    await throwsWith(() => teacherMgr.assignEmail('tch_a', 'b@example.com'), OFFLINE_MSG, '離線 assignEmail 丟錯');
+    eq(svc._calls.createTeacher, 0, '離線時不建立');
+    eq(svc._calls.updateTeacher, 0, '離線時不更新');
+    eq(svc._store.size, 1, '離線時名單不變');
+    eq(log.entries.length, 0, '離線時不寫日誌');
+}
+
+// (ii) 同批同名只建一筆（含全半形空白差異）
+{
+    const { svc } = useMocks([{ teacherId: 'tch_a', name: '方小生', role: 'teacher' }]);
+    const created = await teacherMgr.importFromLegacyTeachers([
+        { name: '李小華' }, { name: '李小華' }, { name: '李　小華' }, { name: '方小生 ' }, { name: '陳某' },
+    ]);
+    eq(created.length, 2, '同批同名與既有同名皆略過，僅建 2 筆');
+    eq(svc._calls.createTeacher, 2, '底層 createTeacher 呼叫 2 次');
+}
+
+// (iii) 正常路徑
+{
+    const { svc } = useMocks([{ teacherId: 'tch_a', name: '方小生', email: 'a@example.com', role: 'teacher' }]);
+    const r = await teacherMgr.importRosterCsv([{ 姓名: '新人丁', Email: 'd@example.com' }, { 姓名: '方小生' }]);
+    eq(r.created.length, 1, 'CSV 新增 1 筆');
+    eq(r.skipped.length, 1, 'CSV 既有同資料略過');
+    await throwsWith(() => teacherMgr.assignEmail('tch_a', 'D@example.com'), '已被教師', 'assignEmail email 衝突仍拒絕');
+    const after = await teacherMgr.assignEmail('tch_a', 'new@example.com');
+    eq(after.email, 'new@example.com', 'assignEmail 正常更新');
 }
 
 /* ============================================================ */

@@ -5832,6 +5832,9 @@ async function autoSyncTeachersToV2(legacyTeachers) {
         }
         showGoToTeacherAdminToast(created.length);
         await renderTeachersAdminTab();
+    } catch (e) {
+        // 背景自動同步：失敗（例如離線讀不到伺服器名冊）只記錄，不打斷主流程；使用者仍可手動匯入
+        console.warn('[V2] 自動同步教師名冊略過:', e?.message || e);
     } finally {
         _autoSyncInFlight = false;
     }

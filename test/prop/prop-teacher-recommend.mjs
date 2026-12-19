@@ -161,6 +161,7 @@ function makeSvc(initial = []) {
     return {
         store, calls,
         async listTeachers() { return [...store.values()].map(t => ({ ...t })); },
+        async listTeachersFromServer() { return [...store.values()].map(t => ({ ...t })); },
         async getTeacher(id) { const t = store.get(id); return t ? { ...t } : null; },
         async createTeacher({ name, email = null, domains = [], homeroomClass = '', role = 'teacher' }) {
             calls.create++;

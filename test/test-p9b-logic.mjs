@@ -111,6 +111,7 @@ if (typeof N === 'function') {
         return {
             store, created: 0,
             async listTeachers() { return [...store.values()].map(t => ({ ...t })); },
+            async listTeachersFromServer() { return [...store.values()].map(t => ({ ...t })); },
             async createTeacher(p) { this.created++; const id = 't' + this.created; store.set(id, { teacherId: id, ...p }); return { teacherId: id, ...p }; },
         };
     };
@@ -404,6 +405,7 @@ if (typeof N === 'function') {
     const store = [];
     teacherMgr.__testHooks.dataSvc = {
         async listTeachers() { return store.map(t => ({ ...t })); },
+        async listTeachersFromServer() { return store.map(t => ({ ...t })); },
         async createTeacher(p) { const t = { teacherId: 'N' + store.length, ...p }; store.push(t); return t; },
     };
     teacherMgr.__testHooks.logger = { async log() {} };

@@ -28,28 +28,47 @@ import { normalizeTeacherName } from '../teacherName.js';
  */
 export const __testHooks = { dataSvc, logger };
 
+/**
+ * 寫入前的去重判斷一律以伺服器名冊為準：getDocs 離線時會靜默回本機快取（可能殘缺或空），
+ * 據此判斷「不存在」就會重複建檔。讀不到伺服器即中止、不寫入任何資料。
+ */
+const ROSTER_OFFLINE_MSG = '目前無法連線到伺服器確認教師名冊，為避免重複建檔已停止，請確認網路後再試';
+async function readRosterFromServer(svc) {
+    try {
+        return await svc.listTeachersFromServer();
+    } catch (err) {
+        const e = new Error(ROSTER_OFFLINE_MSG);
+        e.cause = err;
+        throw e;
+    }
+}
+
 export async function listAllTeachers() {
     return dataSvc.listTeachers();
 }
 
 export async function importFromLegacyTeachers(legacyTeachers = []) {
-    const existing = await dataSvc.listTeachers();
-    const existingNames = new Set(existing.map(t => t.name));
+    const svc = __testHooks.dataSvc;
+    const log = __testHooks.logger;
+    const existing = await readRosterFromServer(svc);
+    const existingNames = new Set(existing.map(t => normalizeTeacherName(t.name)));
     const created = [];
     for (const t of legacyTeachers) {
         if (!t || !t.name) continue;
-        if (existingNames.has(t.name)) continue;
-        const rec = await dataSvc.createTeacher({
+        const key = normalizeTeacherName(t.name);
+        if (existingNames.has(key)) continue;
+        const rec = await svc.createTeacher({
             name: t.name,
             email: null,
             domains: t.domains || [],
             homeroomClass: t.homeroomClass || '',
             role: ROLES.TEACHER,
         });
+        existingNames.add(key);
         created.push(rec);
     }
     if (created.length) {
-        await logger.log(
+        await log.log(
             LOG_ACTIONS.SCHEDULE_IMPORT,
             LOG_TARGET_TYPES.TEACHER,
             null,
@@ -128,7 +147,7 @@ export async function importRosterCsv(rows = [], options = {}) {
     const result = { created: [], updated: [], skipped: [], errors: [] };
 
     // 一次性取得現況快照：避免逐列重查 Firestore（N+1 查詢），並讓整批匯入的衝突判斷基準一致。
-    const existingTeachers = await svc.listTeachers();
+    const existingTeachers = await readRosterFromServer(svc);
     const byName  = new Map(existingTeachers.map(t => [t.name, t]));
     const byEmail = new Map();
     for (const t of existingTeachers) {
@@ -226,19 +245,23 @@ export async function importRosterCsv(rows = [], options = {}) {
 }
 
 export async function assignEmail(teacherId, email) {
-    const before = await dataSvc.getTeacher(teacherId);
+    const svc = __testHooks.dataSvc;
+    const log = __testHooks.logger;
+    const before = await svc.getTeacher(teacherId);
     if (!before) throw new Error('找不到教師');
 
     const normalized = email ? email.toLowerCase().trim() : null;
     if (normalized) {
-        const conflict = await dataSvc.findTeacherByEmail(normalized);
+        let conflict;
+        try { conflict = await svc.findTeacherByEmailFromServer(normalized); }
+        catch (err) { const e = new Error(ROSTER_OFFLINE_MSG); e.cause = err; throw e; }
         if (conflict && conflict.teacherId !== teacherId) {
             throw new Error(`此 email 已被教師「${conflict.name}」使用`);
         }
     }
 
-    const after = await dataSvc.updateTeacher(teacherId, { email: normalized });
-    await logger.log(
+    const after = await svc.updateTeacher(teacherId, { email: normalized });
+    await log.log(
         LOG_ACTIONS.TEACHER_BIND_EMAIL,
         LOG_TARGET_TYPES.TEACHER,
         teacherId,
@@ -296,7 +319,7 @@ export async function createTeacher(payload) {
     if (!name) throw new Error('教師姓名不可為空');
     const nameKey = normalizeTeacherName(name);
 
-    const existing = await svc.listTeachers();
+    const existing = await readRosterFromServer(svc);
     // 兩邊都經共用正規化：既有「王大明 」、「李　小華」與新輸入的「王大明」、「李小華」要視為同一人
     if (existing.some(t => normalizeTeacherName(t.name) === nameKey)) {
         throw new Error(`教師「${name}」已存在於名單中，請直接編輯該列，不要重複新增`);
