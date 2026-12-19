@@ -3819,20 +3819,77 @@ function installGrade9ConfigStore() {
     };
 }
 
-/** 啟動時讀雲端設定套用到 dataManager（所有成員都讀，推薦與衝突判斷要用）。其他學期的設定一律視為未啟用。 */
-async function applyGrade9FromCloud() {
+// 離線補套用：啟動時讀不到設定，改以單一文件監聽等連線恢復後套用一次（見 subscribeGrade9ConfigOnce）
+let _grade9RecoveryStop = null;
+// 使用者是否動過設定頁的九年級開關／生效日期：動過就不再以雲端值覆寫欄位（避免蓋掉尚未儲存的日期）
+let _grade9FieldsTouched = false;
+let _grade9TouchBound = false;
+
+function cancelGrade9Recovery() {
+    if (_grade9RecoveryStop) { const fn = _grade9RecoveryStop; _grade9RecoveryStop = null; fn(); }
+}
+
+function bindGrade9TouchTracking() {
+    if (_grade9TouchBound) return;
+    _grade9TouchBound = true;
+    const mark = (e) => {
+        const id = e.target?.id;
+        if (id === 'grade9-disabled-toggle' || id === 'grade9-effective-date') _grade9FieldsTouched = true;
+    };
+    document.addEventListener('input', mark, true);
+    document.addEventListener('change', mark, true);
+}
+
+/** 把雲端設定套用到 dataManager 與設定頁欄位。其他學期的設定一律視為未啟用。 */
+function applyGrade9Config(cfg, { keepFields = false } = {}) {
     const dm = window.app?.dataManager;
     if (!dm) return;
-    const cfg = await dataSvc.getGrade9Config();
     const sid = semesterState.getCurrentSemesterId();
     dm.setGrade9Disabled(isGrade9GraduationActive(cfg, sid, todayLocal()));
-    const sameSemester = !!cfg && cfg.semesterId === sid;
-    const toggle = document.getElementById('grade9-disabled-toggle');
-    if (toggle) toggle.checked = sameSemester && cfg.enabled === true;
-    const dateEl = document.getElementById('grade9-effective-date');
-    if (dateEl) dateEl.value = sameSemester ? (cfg.effectiveDate || '') : '';
+    if (!keepFields) {
+        const sameSemester = !!cfg && cfg.semesterId === sid;
+        const toggle = document.getElementById('grade9-disabled-toggle');
+        if (toggle) toggle.checked = sameSemester && cfg.enabled === true;
+        const dateEl = document.getElementById('grade9-effective-date');
+        if (dateEl) dateEl.value = sameSemester ? (cfg.effectiveDate || '') : '';
+    }
     try { window.app.updateGrade9StatusLabel?.(); } catch (_) { /* 說明文字失敗不影響設定套用 */ }
+    // 狀態翻轉且已選課程時，refreshGrade9DependentUI 會重設步驟並提示（PL-18），晚到的套用同樣適用
     try { window.app.refreshGrade9DependentUI?.(); } catch (_) { /* 畫面刷新失敗不影響設定套用 */ }
+}
+
+function startGrade9Recovery() {
+    cancelGrade9Recovery();
+    const gen = _v2IdentityGen;
+    const stop = dataSvc.subscribeGrade9ConfigOnce((cfg) => {
+        if (_grade9RecoveryStop === stop) _grade9RecoveryStop = null;
+        if (gen !== _v2IdentityGen) return;   // 身分已改變：結果作廢
+        applyGrade9Config(cfg, { keepFields: _grade9FieldsTouched });
+        window.app?.showToast?.('連線已恢復，已套用九年級畢業設定', 'info', 4000);
+    }, (err) => {
+        if (_grade9RecoveryStop === stop) _grade9RecoveryStop = null;
+        console.warn('[V2] 九年級畢業設定補套用失敗，請重新整理:', err?.code || err?.message || err);
+    });
+    _grade9RecoveryStop = stop;
+}
+
+/**
+ * 啟動時讀雲端設定套用到 dataManager（所有成員都讀，推薦與衝突判斷要用）。
+ * 讀取因連線問題失敗時仍照常回報錯誤，另於背景等連線恢復後自動補套用一次。
+ */
+async function applyGrade9FromCloud() {
+    if (!window.app?.dataManager) return;
+    cancelGrade9Recovery();
+    bindGrade9TouchTracking();
+    _grade9FieldsTouched = false;
+    let cfg;
+    try {
+        cfg = await dataSvc.getGrade9Config();
+    } catch (err) {
+        if (String(err?.code || '').replace(/^firestore\//, '') === 'unavailable') startGrade9Recovery();
+        throw err;
+    }
+    applyGrade9Config(cfg);
 }
 
 /* ===== 頁籤切換偵測 ===== */
@@ -3920,6 +3977,7 @@ const V2_IDENTITY_CONTENT_HOSTS = ['v2-teachers-admin', 'v2-logs', 'v2-pending-l
  */
 function resetV2ViewState() {
     cancelLegacyCheck();    // 前一身分的舊資料偵測結果不得回寫
+    cancelGrade9Recovery(); // 前一身分的九年級設定補套用一律作廢
     _legacyCardInfo = null;
     window.app?.closeRecordDetailModal?.();   // 「更多」彈窗含假別事由，不得留給下一個身份
     V2_IDENTITY_CONTENT_HOSTS.forEach(id => {
@@ -6336,6 +6394,7 @@ async function bootstrap() {
         }
         if (!user) {
             cancelLegacyCheck();
+            cancelGrade9Recovery();
             _legacyCardInfo = null;
             roleSvc.clearCurrentIdentity();
             // Stage 3（§8 Stage 3）：登出清空 activeSchoolId——下一位登入者（可能屬於不同學校）

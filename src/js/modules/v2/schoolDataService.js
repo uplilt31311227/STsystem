@@ -197,6 +197,36 @@ export async function getGrade9Config() {
     return getDocDataWithRetry(fs, fs.doc(fs.db, SCHEMA_PATHS.grade9Config()));
 }
 
+/**
+ * 啟動時讀不到九年級設定（離線）後的補套用：單一文件監聽 config/grade9，只接受伺服器確認的快照
+ * （metadata.fromCache === false），收到第一筆即退訂並以設定內容（不存在為 null）呼叫 onServerData。
+ * onSnapshot 會自行等到連線恢復，不需另設重試計時器。訂閱出錯則先退訂再呼叫 onError。
+ * 同步回傳 stop()，可重複呼叫；Firestore 尚未就緒即退訂時，就緒後不建立訂閱。
+ */
+export function subscribeGrade9ConfigOnce(onServerData, onError) {
+    let cancelled = false;
+    let unsub = null;
+    const stop = () => {
+        cancelled = true;
+        if (unsub) { const fn = unsub; unsub = null; try { fn(); } catch (_) { /* 退訂失敗不可外洩 */ } }
+    };
+    getV2Firestore().then(fs => {
+        if (cancelled) return;
+        const ref = fs.doc(fs.db, SCHEMA_PATHS.grade9Config());
+        unsub = fs.onSnapshot(ref, { includeMetadataChanges: true }, snap => {
+            if (cancelled || snap?.metadata?.fromCache !== false) return;
+            stop();
+            onServerData?.(snap.exists() ? snap.data() : null);
+        }, err => {
+            if (cancelled) return;
+            stop();
+            onError?.(err);
+        });
+        if (cancelled && unsub) { const fn = unsub; unsub = null; fn(); }
+    }).catch(err => { if (!cancelled) { stop(); onError?.(err); } });
+    return stop;
+}
+
 export async function saveGrade9Config({ semesterId, enabled, effectiveDate = '' }, updatedBy = null) {
     const fs  = await getV2Firestore();
     const ref = fs.doc(fs.db, SCHEMA_PATHS.grade9Config());
