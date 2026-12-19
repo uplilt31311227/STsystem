@@ -3,7 +3,7 @@
  *   點各排序按鈕後，表格列順序符合預期、按下狀態（aria-pressed）正確，重新整理後保留上次選擇。
  * 自備 seed。
  */
-import { loginStable, gotoTab, shot, realErrors, ACCOUNTS } from './helpers.mjs';
+import { loginStable, gotoTab, shot, codeErrors, ACCOUNTS } from './helpers.mjs';
 import { Suite, ok } from '../scenarios/harness.mjs';
 import { seedAll } from '../emulator/seed.mjs';
 import { mustSetDoc } from '../emulator/emu-client.mjs';
@@ -73,7 +73,7 @@ export async function run(browser) {
         });
 
         await suite.case('全程沒有 console 錯誤', async () => {
-            const errs = realErrors(page).filter(e => !/client is offline/.test(e));
+            const errs = codeErrors(page, 'e2e-15');
             ok(errs.length === 0, errs.join('\n'));
         });
     } finally {

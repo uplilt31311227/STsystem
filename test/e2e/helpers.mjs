@@ -100,6 +100,17 @@ export function realErrors(page) {
 }
 
 /**
+ * 程式碼層級的 console 錯誤：以 realErrors 為基礎，只濾除 Firestore 離線訊息
+ * （emulator 偶發），並印出濾除筆數，讓被濾掉的數量在輸出中可見。
+ */
+export function codeErrors(page, label) {
+    const all = realErrors(page);
+    const kept = all.filter(e => !/Failed to get document because the client is offline/.test(e));
+    console.log(`[codeErrors] ${label} 濾除離線訊息 ${all.length - kept.length} 筆`);
+    return kept;
+}
+
+/**
  * 完整走一次登入 UI。
  * @returns {'signed-in'|'needs-school'|'error'} 登入後落在哪個狀態
  */

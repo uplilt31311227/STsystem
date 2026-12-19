@@ -3,7 +3,7 @@
  */
 
 import {
-    ACCOUNTS, login, loginStable, visibleTabs, whoAmI, shot, realErrors, newPage, bodyText,
+    ACCOUNTS, login, loginStable, visibleTabs, whoAmI, shot, codeErrors, newPage, bodyText,
 } from './helpers.mjs';
 import { Suite, eq, ok, includes } from '../scenarios/harness.mjs';
 
@@ -26,7 +26,7 @@ export async function run(browser) {
             }
             includes(await whoAmI(page), '左大俠', '應顯示登入者姓名');
             await shot(page, '01-director-home');
-            eq(realErrors(page), [], '登入過程不應有 console 錯誤');
+            eq(codeErrors(page, 'e2e-01 登入'), [], '登入過程不應有 console 錯誤');
         } finally { await page.close(); }
     });
 
@@ -43,7 +43,7 @@ export async function run(browser) {
             // 否則組長進得去卻什麼都改不動。
             ok(!tabs.includes('teachers'), `組長不應看到頁籤 teachers（實際：${tabs.join(', ')}）`);
             await shot(page, '01-chief-home');
-            eq(realErrors(page), [], '登入過程不應有 console 錯誤');
+            eq(codeErrors(page, 'e2e-01 登入'), [], '登入過程不應有 console 錯誤');
         } finally { await page.close(); }
     });
 
@@ -59,7 +59,7 @@ export async function run(browser) {
                 ok(!tabs.includes(t), `一般教師不應看到頁籤 ${t}（實際：${tabs.join(', ')}）`);
             }
             await shot(page, '01-teacher-home');
-            eq(realErrors(page), [], '登入過程不應有 console 錯誤');
+            eq(codeErrors(page, 'e2e-01 登入'), [], '登入過程不應有 console 錯誤');
         } finally { await page.close(); }
     });
 

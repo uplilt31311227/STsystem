@@ -7,7 +7,7 @@
  *   4. 一般教師：同批中與自己無關的只計數，不列內容。
  * 開頭自行 seed。
  */
-import { loginStable, gotoTab, shot, realErrors, ACCOUNTS } from './helpers.mjs';
+import { loginStable, gotoTab, shot, codeErrors, ACCOUNTS } from './helpers.mjs';
 import { Suite, ok, includes } from '../scenarios/harness.mjs';
 import { seedAll } from '../emulator/seed.mjs';
 import { mustSetDoc, getDoc, deleteDoc } from '../emulator/emu-client.mjs';
@@ -193,7 +193,7 @@ export async function run(browser) {
         await suite.case('過程沒有 console 錯誤', async () => {
             // 離線案例期間的網路錯誤是刻意製造的，不算
             const offline = new Set(page.errors.slice(errsBeforeOffline, errsAfterOffline));
-            const errs = realErrors(page).filter(e => !/client is offline/.test(e) && !offline.has(e)); // emulator 偶發 offline，README 已記錄
+            const errs = codeErrors(page, 'e2e-14').filter(e => !offline.has(e)); // emulator 偶發 offline，README 已記錄
             ok(errs.length === 0, errs.join('\n'));
         });
     } finally {

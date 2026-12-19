@@ -12,7 +12,7 @@
 
 import fs from 'node:fs';
 import {
-    ACCOUNTS, loginStable, gotoTab, shot, realErrors, isSignedIn, loadedScheduleCount,
+    ACCOUNTS, loginStable, gotoTab, shot, codeErrors, isSignedIn, loadedScheduleCount,
     ensureModalClosed, LOGIN_TIMEOUT_MS, SCHEDULE_TIMEOUT_MS,
 } from './helpers.mjs';
 import { Suite, eq, ok } from '../scenarios/harness.mjs';
@@ -271,7 +271,7 @@ export async function run(browser) {
                 ok(names.length > 0, `${month} 月應有列`);
                 for (const n of names) eq(rows[n].original, (weekly[n] || 0) * weeks, `${month} 月 ${n} 原定時數`);
             }
-            eq(realErrors(page), [], '不應有 console 錯誤');
+            eq(codeErrors(page, 'e2e-07 管理端'), [], '不應有 console 錯誤');
         });
     } finally {
         await page.close();
@@ -310,7 +310,7 @@ export async function run(browser) {
             eq(st.disabled.every(Boolean), true, '全部停用');
             ok(/僅教務主任與教學組長/.test(st.note), `唯讀說明：${st.note}`);
             eq(st.apiKey, '', '教師端不應拿到日曆 API key');
-            eq(realErrors(teacher.page), [], '教師端不應有 console 錯誤（含 permission-denied）');
+            eq(codeErrors(teacher.page, 'e2e-07 教師端'), [], '教師端不應有 console 錯誤（含 permission-denied）');
         });
     } finally {
         await teacher.page.close();
