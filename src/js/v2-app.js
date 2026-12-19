@@ -3821,7 +3821,8 @@ function installGrade9ConfigStore() {
 
 // 離線補套用：啟動時讀不到設定，改以單一文件監聽等連線恢復後套用一次（見 subscribeGrade9ConfigOnce）
 let _grade9RecoveryStop = null;
-// 使用者是否動過設定頁的九年級開關／生效日期：動過就不再以雲端值覆寫欄位（避免蓋掉尚未儲存的日期）
+// 使用者是否動過設定頁的九年級開關／生效日期：補套用時欄位一律以雲端值為準（避免欄位與實際套用的狀態不一致），
+// 動過的話另在提示中說明未儲存的修改需重新輸入
 let _grade9FieldsTouched = false;
 let _grade9TouchBound = false;
 
@@ -3841,18 +3842,16 @@ function bindGrade9TouchTracking() {
 }
 
 /** 把雲端設定套用到 dataManager 與設定頁欄位。其他學期的設定一律視為未啟用。 */
-function applyGrade9Config(cfg, { keepFields = false } = {}) {
+function applyGrade9Config(cfg) {
     const dm = window.app?.dataManager;
     if (!dm) return;
     const sid = semesterState.getCurrentSemesterId();
     dm.setGrade9Disabled(isGrade9GraduationActive(cfg, sid, todayLocal()));
-    if (!keepFields) {
-        const sameSemester = !!cfg && cfg.semesterId === sid;
-        const toggle = document.getElementById('grade9-disabled-toggle');
-        if (toggle) toggle.checked = sameSemester && cfg.enabled === true;
-        const dateEl = document.getElementById('grade9-effective-date');
-        if (dateEl) dateEl.value = sameSemester ? (cfg.effectiveDate || '') : '';
-    }
+    const sameSemester = !!cfg && cfg.semesterId === sid;
+    const toggle = document.getElementById('grade9-disabled-toggle');
+    if (toggle) toggle.checked = sameSemester && cfg.enabled === true;
+    const dateEl = document.getElementById('grade9-effective-date');
+    if (dateEl) dateEl.value = sameSemester ? (cfg.effectiveDate || '') : '';
     try { window.app.updateGrade9StatusLabel?.(); } catch (_) { /* 說明文字失敗不影響設定套用 */ }
     // 狀態翻轉且已選課程時，refreshGrade9DependentUI 會重設步驟並提示（PL-18），晚到的套用同樣適用
     try { window.app.refreshGrade9DependentUI?.(); } catch (_) { /* 畫面刷新失敗不影響設定套用 */ }
@@ -3864,8 +3863,10 @@ function startGrade9Recovery() {
     const stop = dataSvc.subscribeGrade9ConfigOnce((cfg) => {
         if (_grade9RecoveryStop === stop) _grade9RecoveryStop = null;
         if (gen !== _v2IdentityGen) return;   // 身分已改變：結果作廢
-        applyGrade9Config(cfg, { keepFields: _grade9FieldsTouched });
-        window.app?.showToast?.('連線已恢復，已套用九年級畢業設定', 'info', 4000);
+        applyGrade9Config(cfg);
+        window.app?.showToast?.(_grade9FieldsTouched
+            ? '連線已恢復，已套用雲端的九年級畢業設定；設定頁尚未儲存的修改已還原，如需變更請重新設定'
+            : '連線已恢復，已套用九年級畢業設定', 'info', _grade9FieldsTouched ? 7000 : 4000);
     }, (err) => {
         if (_grade9RecoveryStop === stop) _grade9RecoveryStop = null;
         console.warn('[V2] 九年級畢業設定補套用失敗，請重新整理:', err?.code || err?.message || err);
@@ -3882,13 +3883,15 @@ async function applyGrade9FromCloud() {
     cancelGrade9Recovery();
     bindGrade9TouchTracking();
     _grade9FieldsTouched = false;
+    const gen = _v2IdentityGen;   // 讀取含重試可能等數秒：期間換人或登出，結果與補套用一律作廢
     let cfg;
     try {
         cfg = await dataSvc.getGrade9Config();
     } catch (err) {
-        if (String(err?.code || '').replace(/^firestore\//, '') === 'unavailable') startGrade9Recovery();
+        if (gen === _v2IdentityGen && String(err?.code || '').replace(/^firestore\//, '') === 'unavailable') startGrade9Recovery();
         throw err;
     }
+    if (gen !== _v2IdentityGen) return;
     applyGrade9Config(cfg);
 }
 

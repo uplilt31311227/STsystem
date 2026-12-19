@@ -175,9 +175,10 @@ async function rejects(p) { try { await p; return null; } catch (e) { return e; 
     env.els['grade9-effective-date'].value = '2027-06-01';
     env.touch('grade9-effective-date', 'input');
     env.subs[0].onData(CFG_ON);
-    eq(env.calls.disabled, [true], '使用者動過欄位 → 實際狀態仍套用');
-    eq(env.els['grade9-effective-date'].value, '2027-06-01', '使用者動過欄位 → 不覆寫尚未儲存的日期');
-    eq(env.els['grade9-disabled-toggle'].checked, false, '使用者動過欄位 → 不覆寫開關');
+    eq(env.calls.disabled, [true], '使用者動過欄位 → 實際狀態套用');
+    check('使用者動過欄位 → 欄位與套用狀態一致（以雲端為準）',
+        env.els['grade9-disabled-toggle'].checked === true && env.els['grade9-effective-date'].value === '2027-06-10');
+    check('使用者動過欄位 → 提示未儲存的修改已還原', env.calls.toasts.some(m => /尚未儲存的修改已還原/.test(m)), JSON.stringify(env.calls.toasts));
 }
 {
     const env = makeEnv({ getGrade9Config: async () => { throw offlineErr(); } });
@@ -185,6 +186,26 @@ async function rejects(p) { try { await p; return null; } catch (e) { return e; 
     env.api.bumpGen();
     env.subs[0].onData(CFG_ON);
     eq(env.calls.disabled, [], '身分改變後晚到的結果 → 作廢');
+}
+{
+    // 讀取等待期間換人／登出：失敗後不得建立補套用監聽
+    let rejectRead;
+    const env = makeEnv({ getGrade9Config: () => new Promise((_, rej) => { rejectRead = rej; }) });
+    const p = rejects(env.api.applyGrade9FromCloud());
+    env.api.bumpGen();
+    rejectRead(offlineErr());
+    await p;
+    eq(env.subs.length, 0, '讀取期間身分改變 → 離線失敗後不建立補套用監聽');
+}
+{
+    // 讀取等待期間換人／登出：讀取成功也不得套用到下一位使用者
+    let resolveRead;
+    const env = makeEnv({ getGrade9Config: () => new Promise(res => { resolveRead = res; }) });
+    const p = env.api.applyGrade9FromCloud();
+    env.api.bumpGen();
+    resolveRead(CFG_ON);
+    await p;
+    eq(env.calls.disabled, [], '讀取期間身分改變 → 成功結果不套用');
 }
 {
     const env = makeEnv({ getGrade9Config: async () => { throw offlineErr(); } });
