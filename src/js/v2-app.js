@@ -1079,7 +1079,7 @@ async function renderPendingTab() {
                 if (pdfResult === 'single' || pdfResult === 'batch') {
                     window.app?.showToast?.('已核准並產生 PDF', 'success', 3500);
                 } else if (pdfResult === 'failed') {
-                    window.app?.showToast?.('已核准，可至紀錄頁重印', 'warning', 5000);
+                    window.app?.showToast?.('已核准，可至調代課紀錄重印', 'warning', 5000);
                 }
             } catch (e) {
                 if (e.code === 'ALREADY_PROCESSED') {
@@ -5969,7 +5969,7 @@ async function generatePdfForRecord(record) {
         return true;
     } catch (e) {
         console.error('[V2] PDF 產生失敗：', e);
-        app.showToast?.('PDF 產生失敗：' + friendlyErrorMessage(e, '請稍後再試；紀錄已儲存，可至紀錄查詢重印'), 'error', 4000);
+        app.showToast?.('PDF 產生失敗：' + friendlyErrorMessage(e, '請稍後再試；紀錄已儲存，可至調代課紀錄重印'), 'error', 4000);
         return false;
     }
 }
@@ -6017,7 +6017,7 @@ function findBrokenSwapDependencies(records, scheduleData) {
  * 同批最後一筆在途申請被駁回／撤回後：若同批已無在途且有已成立者，由 approver 產生整批
  * 調課單與通知單（否則前面已核准、被延後的筆數永遠不會自動產 PDF）。僅 approver 觸發——
  * 拒絕按鈕也供對方教師「拒絕同意」使用，不在教師端下載整批單；教師端觸發時改由 approver
- * 於紀錄頁重印補產（見 generateRecordPdf 重印模式）。
+ * 於調代課紀錄重印補產（見 generateRecordPdf 重印模式）。
  */
 async function finalizeBatchAfterClose(batchReq) {
     const batchId = batchReq?.batchId;

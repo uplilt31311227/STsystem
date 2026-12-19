@@ -3273,7 +3273,7 @@ ${lines.join(NL)}${more}
         } catch (err) {
             console.error('多節代課 PDF 產生失敗:', err);
             this.resetSubstituteFlow();
-            this.showToast(`已完成 ${records.length} 節課的代課申請${syncText}，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至紀錄查詢重印`, 'error', 10000);
+            this.showToast(`已完成 ${records.length} 節課的代課申請${syncText}，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至調代課紀錄重印`, 'error', 10000);
             return;
         }
 
@@ -3335,7 +3335,7 @@ ${lines.join(NL)}${more}
         } catch (err) {
             console.error('代課／調課 PDF 產生失敗:', err);
             this.resetSubstituteFlow();
-            this.showToast(`${typeText}紀錄已儲存${syncText}，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至紀錄查詢重印`, 'error', 10000);
+            this.showToast(`${typeText}紀錄已儲存${syncText}，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至調代課紀錄重印`, 'error', 10000);
             return;
         }
 
@@ -3934,7 +3934,7 @@ ${lines.join(NL)}${more}
                 console.error('多重調課 PDF 產生失敗:', err);
                 this.swapBatch = [];
                 this.resetSubstituteFlow();
-                this.showToast(`已完成 ${records.length} 筆多重調課，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至紀錄查詢重印`, 'error', 10000);
+                this.showToast(`已完成 ${records.length} 筆多重調課，但 PDF 產生失敗（${friendlyErrorMessage(err, '請稍後再試')}）。紀錄已儲存，請勿重複送出，可至調代課紀錄重印`, 'error', 10000);
                 return;
             }
         }

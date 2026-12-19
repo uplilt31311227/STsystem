@@ -340,7 +340,7 @@ function ensureBefore(body, ensureName, useRe) {
         check('PDF 成功：generatePdfForRecord 回 true、generateRecordPdf 回 single', await t.api.generatePdfForRecord({ recordId: 'r' }) === true && await t.api.generateRecordPdf({ recordId: 'r', type: '代課' }) === 'single' && t.state.pdf === 2, String(t.state.pdf));
         t = setup({ pdfMode: 'ok' });
         await t.click();
-        check('PDF 成功：核准後顯示「已核准並產生 PDF」(success)，沒有重印提示與錯誤', has(t.toasts, /^已核准並產生 PDF$/, 'success') && !has(t.toasts, /可至紀錄頁重印/) && !has(t.toasts, /失敗/) && t.state.pdf === 1, JSON.stringify(t.toasts));
+        check('PDF 成功：核准後顯示「已核准並產生 PDF」(success)，沒有重印提示與錯誤', has(t.toasts, /^已核准並產生 PDF$/, 'success') && !has(t.toasts, /可至調代課紀錄重印/) && !has(t.toasts, /失敗/) && t.state.pdf === 1, JSON.stringify(t.toasts));
 
         // (2) PDF reject
         t = setup({ pdfMode: 'reject' });
@@ -348,20 +348,20 @@ function ensureBefore(body, ensureName, useRe) {
         t = setup({ pdfMode: 'reject' });
         await t.click();
         check('PDF 失敗：不顯示「已核准並產生 PDF」', !has(t.toasts, /已核准並產生 PDF/) && t.state.pdf === 1, JSON.stringify(t.toasts));
-        check('PDF 失敗：顯示失敗原因(error)與「已核准，可至紀錄頁重印」(warning, 5000ms)',
-            has(t.toasts, /PDF 產生失敗：.*函式庫載入失敗：html2canvas/, 'error') && t.toasts.some(x => x.msg === '已核准，可至紀錄頁重印' && x.type === 'warning' && x.ms === 5000), JSON.stringify(t.toasts));
+        check('PDF 失敗：顯示失敗原因(error)與「已核准，可至調代課紀錄重印」(warning, 5000ms)',
+            has(t.toasts, /PDF 產生失敗：.*函式庫載入失敗：html2canvas/, 'error') && t.toasts.some(x => x.msg === '已核准，可至調代課紀錄重印' && x.type === 'warning' && x.ms === 5000), JSON.stringify(t.toasts));
 
         // (3) 沒有 pdfGenerator
         t = setup({ pdfMode: 'none' });
         check('沒有 pdfGenerator：generatePdfForRecord 回 false、generateRecordPdf 回 failed', await t.api.generatePdfForRecord({ recordId: 'r' }) === false && await t.api.generateRecordPdf({ recordId: 'r', type: '代課' }) === 'failed');
         t = setup({ pdfMode: 'none' });
         await t.click();
-        check('沒有 pdfGenerator：不顯示「已核准並產生 PDF」，改提示可至紀錄頁重印', !has(t.toasts, /已核准並產生 PDF/) && has(t.toasts, /^已核准，可至紀錄頁重印$/, 'warning'), JSON.stringify(t.toasts));
+        check('沒有 pdfGenerator：不顯示「已核准並產生 PDF」，改提示可至調代課紀錄重印', !has(t.toasts, /已核准並產生 PDF/) && has(t.toasts, /^已核准，可至調代課紀錄重印$/, 'warning'), JSON.stringify(t.toasts));
 
         // (4) 批次 batch／deferred 行為不變
         t = setup({ override: async () => 'batch' });
         await t.click();
-        check('批次完成（batch）：顯示「已核准並產生 PDF」，沒有重印提示', has(t.toasts, /^已核准並產生 PDF$/, 'success') && !has(t.toasts, /可至紀錄頁重印/), JSON.stringify(t.toasts));
+        check('批次完成（batch）：顯示「已核准並產生 PDF」，沒有重印提示', has(t.toasts, /^已核准並產生 PDF$/, 'success') && !has(t.toasts, /可至調代課紀錄重印/), JSON.stringify(t.toasts));
         t = setup({ override: async () => 'deferred' });
         await t.click();
         check('批次延後（deferred）：不顯示成功也不顯示重印提示', t.toasts.length === 0, JSON.stringify(t.toasts));
