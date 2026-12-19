@@ -33,13 +33,24 @@ export const __testHooks = { dataSvc, logger };
  * 據此判斷「不存在」就會重複建檔。讀不到伺服器即中止、不寫入任何資料。
  */
 const ROSTER_OFFLINE_MSG = '目前無法連線到伺服器確認教師名冊，為避免重複建檔已停止，請確認網路後再試';
+// 只把「連不上伺服器」類錯誤換成中文提示；權限不足、登入逾時等原樣拋出，讓呼叫端顯示對應訊息（例如請重新登入）
+function isServerUnreachable(err) {
+    const code = String(err?.code || '').replace(/^firestore\//, '');
+    if (code) return code === 'unavailable';
+    return /offline|from server/i.test(String(err?.message || ''));
+}
+function toRosterReadError(err) {
+    if (!isServerUnreachable(err)) return err;
+    const e = new Error(ROSTER_OFFLINE_MSG);
+    e.code = 'unavailable';
+    e.cause = err;
+    return e;
+}
 async function readRosterFromServer(svc) {
     try {
         return await svc.listTeachersFromServer();
     } catch (err) {
-        const e = new Error(ROSTER_OFFLINE_MSG);
-        e.cause = err;
-        throw e;
+        throw toRosterReadError(err);
     }
 }
 
@@ -254,7 +265,7 @@ export async function assignEmail(teacherId, email) {
     if (normalized) {
         let conflict;
         try { conflict = await svc.findTeacherByEmailFromServer(normalized); }
-        catch (err) { const e = new Error(ROSTER_OFFLINE_MSG); e.cause = err; throw e; }
+        catch (err) { throw toRosterReadError(err); }
         if (conflict && conflict.teacherId !== teacherId) {
             throw new Error(`此 email 已被教師「${conflict.name}」使用`);
         }

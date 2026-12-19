@@ -41,7 +41,10 @@ function makeMockDataSvc(initialTeachers = []) {
     const store = new Map(initialTeachers.map(t => [t.teacherId, { ...t }]));
     const calls = { createTeacher: 0, deleteTeacher: 0, updateTeacher: 0 };
     const state = { offline: false };
-    const needServer = () => { if (state.offline) throw new Error('offline'); };
+    const needServer = () => {
+        if (state.denied) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+        if (state.offline) throw Object.assign(new Error('Failed to get documents from server.'), { code: 'unavailable' });
+    };
     return {
         _state: state,
         async listTeachersFromServer() {
@@ -201,6 +204,22 @@ const OFFLINE_MSG = '無法連線到伺服器確認教師名冊';
     eq(svc._calls.updateTeacher, 0, '離線時不更新');
     eq(svc._store.size, 1, '離線時名單不變');
     eq(log.entries.length, 0, '離線時不寫日誌');
+}
+
+// (i-b) 非連線類錯誤（權限不足等）原樣拋出，不被誤報為網路問題
+{
+    const { svc } = useMocks([{ teacherId: 'tch_a', name: '方小生', email: 'a@example.com', role: 'teacher' }]);
+    svc._state.denied = true;
+    for (const [label, fn] of [
+        ['createTeacher', () => teacherMgr.createTeacher({ name: '新人甲' })],
+        ['assignEmail', () => teacherMgr.assignEmail('tch_a', 'b@example.com')],
+    ]) {
+        let err = null;
+        try { await fn(); } catch (e) { err = e; }
+        eq(err?.code, 'permission-denied', `權限不足時 ${label} 保留原錯誤碼`);
+        ok(!String(err?.message).includes(OFFLINE_MSG), `權限不足時 ${label} 不顯示網路提示`);
+    }
+    eq(svc._calls.createTeacher, 0, '權限不足時不建立');
 }
 
 // (ii) 同批同名只建一筆（含全半形空白差異）
