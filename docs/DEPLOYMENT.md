@@ -118,6 +118,14 @@ emulator 模式（設了 `FIRESTORE_EMULATOR_HOST`）不需要帳號。`firestor
 
 為了防範點擊劫持（審計 L4），`src/js/v2-redirect.js` 在頁面被嵌入 `<iframe>` 時會嘗試把最上層導回本頁，導不了就把整份文件隱藏（`display: none`）。因此**本站無法被其他網站（含自己的其他頁面）以 iframe 內嵌**；若日後有內嵌需求（例如儀表板），必須先修改該檔的框架偵測邏輯。
 
+### rules v2.21：調課同意名單須含對方教師、目前學期與設定文件保護（未部署）
+
+- **內容**：（1）教師建立調課／多重調課申請時，同意名單必須包含對方教師（`swapTeacherId`，未帶時為 `substituteTeacherId`），且名單不可有重複 id；（2）`config/main.currentSemester` 只能維持原值，或改成標準格式（如 `115-1`）且尚未封存的學期，既有值不可移除；（3）`config/settlement` 與 `config/grade9` 不可刪除。
+- **前端配套**：核准前檢查申請上的教師 id 與姓名須與伺服器名冊一致、調課對方須已在同意紀錄中（讀不到名冊即中止核准）；多重調課建立時同意名單一律含對方教師。
+- **部署順序**：新舊前端與 v2.20／v2.21 **不互相依賴**（舊前端正常寫入的形狀 v2.21 皆接受；新前端的形狀 v2.20 也接受），先推前端、建置完成後發布 rules 即可。部署前確認正式庫沒有在途申請受影響（2026-12-19 22:00 備份：pendingRequests 0 筆、currentSemester `115-1`、無封存學期）。
+- **測試**：`npm run test:rules-all`（新增 `test:rules-v221`，12 案；含舊版 rules 下 9 案失敗的對照）、`node test/test-consent-coverage.mjs`。
+- **回朔**：rules 指回 v2.20 ruleset `46ec3fb1-2f85-4c3d-8280-c80fff01f6fa`；前端可不回朔（新前端在 v2.20 下照常運作）。
+
 ### rules v2.20：代課改為雙簽（教師發起代課須經代課教師同意）
 
 - **變更**：`isTeacherPendingCreate` 的 substitute 分支只接受 `status == 'pending_swap_consent'` 且 `pendingConsentTeacherIds == [substituteTeacherId]`、代課教師不可是發起人。
