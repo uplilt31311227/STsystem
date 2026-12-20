@@ -105,6 +105,7 @@ await suite.case('E 主任重建 config/main（刪除後）不帶 currentSemeste
     const { currentSemester, ...rest } = saved;
     denied(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, updatedAt: iso() }, as(dir)), '重建時缺 currentSemester');
     denied(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, currentSemester: 'abc', updatedAt: iso() }, as(dir)), '重建時格式錯誤');
+    denied(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, currentSemester: null, updatedAt: iso() }, as(dir)), '重建時 currentSemester 為 null');
     allowed(await createDoc(`schools/${SCHOOL}/config`, 'main', { ...rest, currentSemester, updatedAt: iso() }, as(dir)), '重建時帶原學期');
     await mustSetDoc(CFG, saved);
 });
@@ -114,6 +115,7 @@ await suite.case('E 平台管理員建立新學校 config/main：currentSemester
     const body = (cs) => ({ schoolName: '測試學校', currentSemester: cs, initialAdminEmails: ['zz_v221_admin@example.com'], createdAt: iso(), updatedAt: iso() });
     denied(await createDoc(`schools/${sid}/config`, 'main', body('abc'), { idToken: pa.idToken }), '格式 abc');
     denied(await createDoc(`schools/${sid}/config`, 'main', body('115-3'), { idToken: pa.idToken }), '格式 115-3');
+    denied(await createDoc(`schools/${sid}/config`, 'main', body(null), { idToken: pa.idToken }), 'currentSemester 為 null');
     allowed(await createDoc(`schools/${sid}/config`, 'main', body('115-1'), { idToken: pa.idToken }), '標準格式 115-1');
 });
 
