@@ -11,7 +11,7 @@ tags:
 
 | 環境 | URL | branch / repo | 說明 | 狀態 |
 |------|-----|---------------|------|------|
-| Production | GitHub Pages（本 repo master） | master | V2 權限系統（2026-12-06 紀錄排序按鈕＋平台管理員 183511→inhu 修正，app.js 1.14.11／v2-app.js 0.1.30／CSS 2.8.5，rules v2.20） | 🟢 運行中 |
+| Production | GitHub Pages（本 repo master） | master | V2 權限系統（2026-12-20 第二輪修補：教師名冊去重讀伺服器、九年級設定離線補套用、核准前同意檢查，rules v2.21） | 🟢 運行中 |
 | Preview (V2) | https://uplilt31311227.github.io/STsystem-preview/ | STsystem-preview main（源自 feature/permission-system） | V2 權限系統（Phase 1-3：三層角色 + 全校課表共享 + 三種審核流程） | 🟢 已部署 |
 | Development | http://localhost:8000 | — | 本地開發伺服器 | — |
 
@@ -25,7 +25,7 @@ tags:
 > **2026-10-03 更新前的備份點 = `6cb4a96`（分支 `backup-pre-preview-update-20261003`，已推至 preview remote）。**
 > **2026-11-05 更新前的備份點 = `1c96150`（分支 `backup-pre-preview-update-20261105`，已推至 preview remote）；rules 回朔點 = ruleset `4d39928b-c4ba-4184-a1fd-86bd23bdab5f`（v2.8，原文存 `backups/rules/firestore.rules.live-4d39928b`）；正式庫備份 `backups/firestore/20261105-203341`。**
 > 同日 firestore.rules 已發布 release → ruleset `0ad89275-0df4-46c6-99c8-825a6cc94889`
-> **現行線上 release：`46ec3fb1-2f85-4c3d-8280-c80fff01f6fa`（2026-11-24 發布，rules v2.20）**；前一版 `14f457c8-5c77-4f24-9e41-0c783591a7b2`（2026-11-20，rules v2.19）。2026-11-20 起兩個 repo 的 git 歷史已改寫，本段以下提到的舊 commit SHA 已失效，回朔請用分支名稱。前一版 `d14e145f`（2026-11-05，v2.10）；再前 `4d39928b`（2026-10-07，v2.8）。更早：`08bbfa7d-ad35-4285-b82e-8acff8463449`（2026-07-31 Stage 0-5 上線時發布；2026-09-10 以 `firestore-deploy-rules.js --list` 查證仍為目前 release，且 `firestore.rules` 最後一次變動亦在 2026-07-31，故本地與線上一致。前一版 `bd1a6f7a-d662-48cf-8d6d-d2f87c055aab`，2026-07-29 發布）
+> **現行線上 release：`9d7413ef-8710-4ac9-9a22-ad35763e45da`（2026-12-20 發布，rules v2.21）**；前一版 `46ec3fb1-2f85-4c3d-8280-c80fff01f6fa`（2026-11-24，rules v2.20）；再前 `14f457c8-5c77-4f24-9e41-0c783591a7b2`（2026-11-20，rules v2.19）。2026-11-20 起兩個 repo 的 git 歷史已改寫，本段以下提到的舊 commit SHA 已失效，回朔請用分支名稱。前一版 `d14e145f`（2026-11-05，v2.10）；再前 `4d39928b`（2026-10-07，v2.8）。更早：`08bbfa7d-ad35-4285-b82e-8acff8463449`（2026-07-31 Stage 0-5 上線時發布；2026-09-10 以 `firestore-deploy-rules.js --list` 查證仍為目前 release，且 `firestore.rules` 最後一次變動亦在 2026-07-31，故本地與線上一致。前一版 `bd1a6f7a-d662-48cf-8d6d-d2f87c055aab`，2026-07-29 發布）
 > （前一版 ruleset = `05f9b203-10fb-4df0-bef3-ecfec905fe16`，rules 回朔可用 Firebase Console 或 PATCH release 指回）。
 > 一鍵回朔：`git push preview 90db3b4:main -f`（或 `git push preview backup-pre-phase1-20260625:main -f`）。
 > ⚠️ Google 登入需 `uplilt31311227.github.io` 在 Firebase Console → Authentication → Settings → Authorized domains 內（preview 站既有，通常已授權）。
@@ -118,7 +118,7 @@ emulator 模式（設了 `FIRESTORE_EMULATOR_HOST`）不需要帳號。`firestor
 
 為了防範點擊劫持（審計 L4），`src/js/v2-redirect.js` 在頁面被嵌入 `<iframe>` 時會嘗試把最上層導回本頁，導不了就把整份文件隱藏（`display: none`）。因此**本站無法被其他網站（含自己的其他頁面）以 iframe 內嵌**；若日後有內嵌需求（例如儀表板），必須先修改該檔的框架偵測邏輯。
 
-### rules v2.21：調課同意名單須含對方教師、目前學期與設定文件保護（未部署）
+### rules v2.21：調課同意名單須含對方教師、目前學期與設定文件保護（已部署 2026-12-20）
 
 - **內容**：（1）教師建立調課／多重調課申請時，同意名單必須包含對方教師（`swapTeacherId`，未帶時為 `substituteTeacherId`），且名單不可有重複 id；（2）`config/main.currentSemester` 只能維持原值，或改成標準格式（如 `115-1`）且尚未封存的學期，既有值不可移除，主任重建 `config/main` 時必須帶，平台管理員建立新學校時也須為標準格式；（3）`config/settlement` 與 `config/grade9` 不可刪除。
 - **前端配套**：核准前檢查申請上的教師 id 與姓名須與伺服器名冊一致、調課對方須已在同意紀錄中（讀不到名冊即中止核准）；多重調課建立時同意名單一律含對方教師。
@@ -289,6 +289,7 @@ GitHub Pages 的 HTML 與 JS 都有瀏覽器快取。若兩階段同時上線，
 | 2026-07-30 | v2.0.0（開發中） | Preview 部署教師管理表合併（V1 教師屬性表與 V2 帳號管理表併為單一表、全欄位即時自動儲存、欄位級權限分層）+ 新增教師防重與同名帳號檔刪除保護；回朔點 `f6a37a7`（分支 `backup-pre-teachers-merge-20260730`）、`717bb2c`（分支 `backup-pre-preview-update-20260730`）；firestore.rules 未變更，線上 ruleset 沿用 `bd1a6f7a-d662-48cf-8d6d-d2f87c055aab` |
 | 2026-09-10 | v2.0.0（開發中） | Preview 站同步至 `52e004c`（先前停在 2026-07-30 的 `963eb69`，落後 30 個 commit）。本次內容：Stage 0-5 多租戶與學期生命週期、登入初始化競態與重複監聽器兩項修復、Emulator 情境測試 90 案與瀏覽器 e2e 28 案、LICENSE 與範例課表。回朔點 `963eb69`（分支 `backup-pre-preview-update-20260910`）；firestore.rules 自 2026-07-31 未再變動，線上 ruleset 沿用 `08bbfa7d-ad35-4285-b82e-8acff8463449`，本次無 rules 部署動作。Pages 建置狀態 `built`（commit `52e004c`），已 curl 驗證新增檔上線 |
 | 2026-10-03 | v2.0.0（開發中） | Preview 站同步至 `6ef7115`（先前停在 2026-09-10 的 `6cb4a96`，落後 11 個 commit）。本次內容：代課推薦改五層順序（同科目→班導師→同任課班級→空堂→兼課）＋兼課教師欄位、多節代課班級聯改為每班一張、一般教師「原任課教師」鎖定本人、教師管理頁籤改 director 限定、CSS 相容別名移除、e2e-02 推薦標籤斷言修正。回朔點 `6cb4a96`（分支 `backup-pre-preview-update-20261003`，已推至 preview remote）；`firestore.rules` 自 2026-07-31 未再變動，線上 ruleset 沿用 `08bbfa7d-ad35-4285-b82e-8acff8463449`，本次無 rules 部署動作。**Production（master）刻意未動**，仍為 `6cb4a96`。Pages 建置狀態 `built`（commit `6ef7115`），已 curl 驗證線上 `recommendationEngine.js` 含「同任課班級」、`v2-app.js` 含 `applyOwnTeacherLock`、`tokens.css` 已無舊別名 |
+| 2026-12-20 | rules v2.21＋前端第二輪修補 | **第二輪修補上線**（Production master、feature/permission-system 與 Preview main 同步至 `2bc8110`）：先以 `--dry` 在正式專案建立 ruleset `782d8bce` 確認可編譯（未發布）；前端 10:44:58（台灣時間）推送兩站，正式站 Pages 部署與 CI Test success，curl 確認新版 `approvalPolicy.js` 上線；rules 10:45:51 發布 release → ruleset `9d7413ef-8710-4ac9-9a22-ad35763e45da`（前一版 `46ec3fb1`，v2.20），`--list` 確認。預覽站 Pages 部署與 CI 亦 success。無頭瀏覽器載入兩站：登入畫面正常、無程式錯誤，僅既有的 reCAPTCHA CSP 訊息與 App Check 在自動化瀏覽器下的 403。部署前正式庫唯讀備份 `backups/firestore/20261219-220009`（在途申請 0 筆）。回朔：rules 指回 `46ec3fb1`（前端可不回朔）；前端回 `5065681`（origin 分支 `backup-pre-prod-round2-20261220`、preview 分支 `backup-pre-preview-update-20261220`）。 |
 | 2026-12-17 | v2-app 0.1.30／CSS 2.8.6 | **第三方函式庫改為按需載入、離線時舊資料偵測修正、讀取與運算加速、前端缺陷修正**（只改前端，rules 與雲端函式不變）。兩階段上線：17:00 先推過渡版 `deccc98`（保留首屏函式庫標籤），快取到期（max-age 600 秒，等待 30 分鐘）後 17:33 推最終版 `f0b55ff`；兩站 CI Test success，curl 確認首屏不再載入外部函式庫、新模組已上線，並經登入煙霧測試。Preview main 於 2026-12-18 23:31 與 2026-12-19 00:04 依相同兩階段同步至 `f0b55ff`。GitHub Pages 部署數次遇到打包檔暫時找不到的錯誤，皆以手動觸發部署流程解決。回朔：origin 分支 `backup-pre-prod-lazyload-20261217`、preview 分支 `backup-pre-preview-update-20261218`（皆為 `e268f6e`）；自最終版回退須先退過渡版、等待快取到期再退回，且需強制推送。部署前正式庫唯讀備份因帳號認證逾時未完成，僅備份到課表。 |
 | 2026-12-06 | v2-app 0.1.30／CSS 2.8.5 | **調代課紀錄排序按鈕上線；修正平台管理員輸入 183511 找不到學校**（只改前端，rules 不變）。Production master 與 Preview main 同步至 `1c1d935`，23:12 推送，curl 確認兩站提供 v2-app.js 0.1.30 且含兩項變更。回朔點 `4303b96`（origin 分支 `backup-pre-prod-records-sort-20261206`、preview 分支 `backup-pre-preview-update-20261206`）。 |
 | 2026-12-01 | v2-app 0.1.28 | **平台管理員角色標籤改為「管理員」**（只改顯示）。Production master 與 Preview main 同步至 `c1bc7b2`，10:45 推送，兩站 Pages deploy 與 CI Test success，curl 確認提供 v2-app.js 0.1.28。rules 未變動。回朔：前端回 `e336c94`（分支 `backup-pre-prod-admin-label-20261201`／preview `backup-pre-preview-update-20261201b`）。 |
