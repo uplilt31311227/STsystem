@@ -737,6 +737,8 @@ service cloud.firestore {
       let me = myTeacherId(schoolId);
       return me != ''
         && d.initiatedBy == me
+        // v2.21：原任課教師必須是發起人本人（教師不可替其他教師發起；組長／主任代發走 adminCreate 直接成立紀錄）
+        && d.get('originalTeacherId', '') == me
         && d.get('swapConsents', {}).size() == 0
         && (
           // v2.20：代課改為雙簽——初始狀態必須是 pending_swap_consent，同意名單恰為代課教師一人，

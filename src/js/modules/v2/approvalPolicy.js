@@ -71,8 +71,11 @@ export function checkConsentCoverage(req, roster) {
         ['代課教師', req?.substituteTeacher, req?.substituteTeacherId],
         ['調課對方教師', req?.swapTeacher, req?.swapTeacherId],
     ];
-    // 原任課教師有姓名就必須有 id（教師發起的申請，原任課教師一定是名冊中的本人），否則無從比對
+    // 原任課教師有姓名就必須有 id，否則無從比對
     if (normName(req?.originalTeacher) && !req?.originalTeacherId) return fail('原任課教師沒有對應的教師帳號資料');
+    // 申請只能由教師本人發起（組長／主任代發走直接登記，不產生申請）：原任課教師必須是發起人，
+    // 否則原任課教師從未表示同意。rules v2.21 在建立時已擋，這裡再擋 v2.21 之前建立的舊申請。
+    if (!req?.originalTeacherId || req.originalTeacherId !== req?.initiatedBy) return fail('原任課教師不是發起人本人（教師只能為自己的課發起；代發請由組長或主任直接登記）');
     for (const [label, name, id] of pairs) {
         if (!id) continue;
         if (!byId.has(id)) return fail(`${label}不在目前的教師名冊中（可能已被刪除）`);

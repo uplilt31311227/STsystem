@@ -238,6 +238,15 @@ export async function createRequest(payload) {
         });
         throw new Error('無權代替此教師發起');
     }
+    // v2.21：教師只能為自己的課發起申請（原任課教師＝發起人本人）；組長／主任代發走 adminCreate，不經此路徑。
+    const initiator = payload.initiatedBy || id.teacherId;
+    if (!payload.originalTeacherId || payload.originalTeacherId !== initiator) {
+        await logger.log(LOG_ACTIONS.PERMISSION_DENIED, LOG_TARGET_TYPES.PENDING_REQUEST, null, {
+            reason: 'create_request_original_not_self',
+            attempted: payload.originalTeacherId || null,
+        });
+        throw new Error('教師只能為自己的課發起調代課；要替其他教師申請，請洽組長或主任代為登記。');
+    }
 
     // v2.18（LC-L7／LF-M8）：學期歸屬依申請日期推算，推不出來（寒暑假空檔、日期錯誤、與目前學期相隔
     // 太遠）就在寫入任何文件前丟 SemesterUnresolvable，避免先寫的私有明細變孤兒。

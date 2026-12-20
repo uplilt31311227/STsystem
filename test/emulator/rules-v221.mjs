@@ -5,6 +5,7 @@
  *   B. 同意名單不可有重複 id
  *   C. config/main.currentSemester 只能維持原值，或改成標準格式且尚未封存的學期；既有值不可移除
  *   D. config/settlement、config/grade9 不可刪除
+ *   F. pendingRequests 的原任課教師必須是發起人本人（教師不可替他人發起）
  * 每組 DENY 都配前端正常形狀 → ALLOW 對照。
  *
  * 用法：先 npm run emu，再 node test/emulator/rules-v221.mjs（會清空並重建 emulator 資料）
@@ -47,6 +48,16 @@ await suite.case('B 同意名單有重複 id → DENY；不重複 → ALLOW', as
     denied(await pend(d => ({ ...d, swapTeacherId: t2.teacherId, pendingConsentTeacherIds: [t2.teacherId, t2.teacherId] })), '調課 [對方, 對方]');
     denied(await pend(d => ({ ...d, requestType: 'multi_swap', swapTeacherId: t2.teacherId, pendingConsentTeacherIds: [t2.teacherId, t3.teacherId, t3.teacherId] })), '多重調課含重複');
     allowed(await pend(d => ({ ...d, requestType: 'multi_swap', swapTeacherId: t2.teacherId, pendingConsentTeacherIds: [t2.teacherId, t3.teacherId] })), '不重複');
+});
+
+/* ===================== F. 原任課教師必須是發起人本人 ===================== */
+await suite.case('F 教師替他人發起（原任課教師是 t3）→ DENY；原任課教師是本人 → ALLOW', async () => {
+    const other = (d) => ({ ...d, originalTeacher: t3.name, originalTeacherId: t3.teacherId,
+        affectedTeacherIds: [...new Set([...(d.affectedTeacherIds || []), t3.teacherId])] });
+    allowed(await pend(d => d), '調課前端形狀（原任課教師＝本人）');
+    denied(await pend(other), '調課：原任課教師是他人');
+    denied(await pend(other, t1, 'sub'), '代課：原任課教師是他人');
+    denied(await pend(d => ({ ...d, originalTeacherId: null })), '缺原任課教師 id');
 });
 
 /* ===================== C. config/main.currentSemester ===================== */

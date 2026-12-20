@@ -69,10 +69,14 @@ check('舊資料缺 requestType 的調課：有對方姓名但沒有 id → 不�
 check('自我調課且不牽涉他人 → 可核准（不需名冊）',
     ok(checkConsentCoverage({ isSelfSwap: true, initiatedBy: 'u_pa', originalTeacherId: 'u_pa', swapTeacherId: 'u_pa', substituteTeacherId: null, pendingConsentTeacherIds: [], requiredApproverId: null, originalTeacher: '平台管理員', swapTeacher: '平台管理員' }, [])));
 
-check('標成自我調課但發起人不是原任課教師 → 仍完整檢查（姓名不符即不可）',
+check('標成自我調課但發起人不是原任課教師 → 不適用自我調課例外，且原任課教師須為發起人',
     no(checkConsentCoverage({ type: '調課', requestType: 'swap', isSelfSwap: true, initiatedBy: 't_a',
         originalTeacher: '王大明', originalTeacherId: 't_b', swapTeacher: '林小華', swapTeacherId: 't_b',
-        pendingConsentTeacherIds: [], requiredApproverId: null, swapConsents: consent('t_b') }, ROSTER), /原任課教師的姓名與名冊不一致/));
+        pendingConsentTeacherIds: [], requiredApproverId: null, swapConsents: consent('t_b') }, ROSTER), /原任課教師不是發起人本人/));
+check('教師替他人發起（原任課教師 t_c、發起人 t_a），對方已同意、姓名皆符 → 不可（原任課教師從未同意）',
+    no(checkConsentCoverage(swap({ initiatedBy: 't_a', originalTeacher: '陳志強', originalTeacherId: 't_c' }), ROSTER), /原任課教師不是發起人本人/));
+check('原任課教師與發起人相同、但原任課教師姓名與名冊不符 → 不可',
+    no(checkConsentCoverage(swap({ originalTeacher: '王小明' }), ROSTER), /原任課教師的姓名與名冊不一致/));
 check('原任課教師有姓名但沒有 id → 不可', no(checkConsentCoverage(sub({ originalTeacherId: null }), ROSTER), /原任課教師沒有對應的教師帳號資料/));
 check('姓名不符時訊息提示可能是事後改名', /改名/.test(checkConsentCoverage(sub({ substituteTeacherId: 't_c' }), ROSTER).reason));
 
@@ -147,6 +151,15 @@ err = null;
 try { await req.createRequest({ ...base, swapTeacherId: null, consentTeacherIds: ['t_c'] }); } catch (e) { err = e; }
 loud();
 check('createRequest：沒有對方教師 id → 中文錯誤、不寫入', /缺少對方教師 ID/.test(err?.message || '') && !F.writes.some(w => w.path.includes('/pendingRequests/')), String(err));
+
+for (const [label, over] of [['原任課教師是他人', { originalTeacher: '陳志強', originalTeacherId: 't_c' }], ['沒有原任課教師 id', { originalTeacherId: null }]]) {
+    quiet();
+    reset(); asTeacherA();
+    err = null;
+    try { await req.createRequest({ ...base, ...over }); } catch (e) { err = e; }
+    loud();
+    check(`createRequest：${label} → 中文錯誤、不寫入申請`, /只能為自己的課發起/.test(err?.message || '') && !F.writes.some(w => w.path.includes('/pendingRequests/')), String(err));
+}
 
 console.log(`\n結果：通過 ${passed}，失敗 ${failed}`);
 if (failed > 0) process.exit(1);

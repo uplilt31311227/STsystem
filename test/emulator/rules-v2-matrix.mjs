@@ -711,6 +711,7 @@ function buildCases({ A, B, C, D, P }) {
                 data: {
                     requestType: 'swap', status: 'pending_swap_consent', type: '調課',
                     initiatedBy: A.teacherId, initiatedByName: A.label, swapTeacherId: B.teacherId,
+                    originalTeacherId: A.teacherId, originalTeacher: A.label,
                     pendingConsentTeacherIds: [B.teacherId], swapConsents: {}, createdAt: nowIso(),
                     date: '2026-08-08', period: '第六節', className: '7年2班',
                 },
@@ -730,6 +731,7 @@ function buildCases({ A, B, C, D, P }) {
                 data: {
                     requestType: 'swap', status: 'pending_swap_consent', type: '調課',
                     initiatedBy: A.teacherId, initiatedByName: A.label, swapTeacherId: B.teacherId,
+                    originalTeacherId: A.teacherId, originalTeacher: A.label,
                     pendingConsentTeacherIds: [B.teacherId], swapConsents: {}, createdAt: nowIso(),
                     date: '2026-08-09', period: '第七節', className: '7年3班',
                 },
